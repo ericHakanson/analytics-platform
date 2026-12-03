@@ -90,9 +90,29 @@ Manual dispatches bypass the guard and always deploy. They do **not** suppress t
 
 **⚠️ Password rotation coupling:** the CI DB password lives in **two places** — Secret Manager (`recent-sales-reader-db-password` in project `recently-sold-real-estate`, the source of truth, also used by other services) and base64-inside `EVIDENCE_CONNECTION_OPTIONS_YAML`. **If the password rotates in Secret Manager, the GitHub secret must be rebuilt too** or the nightly build fails at the proxy step.
 
-**⚠️ Query-bound read access:** CI connects as `recent_sales_reader`, which is **SELECT-only on exactly the five tables** today's sources query (`properties`, `town_runs`, `property_detail_snapshots`, `property_renovation_scores`, `target_regions`). If a new table is added to `sources/google_cloud_postgresql/*.sql`, the nightly build will fail loudly with *permission denied* — that is expected, and the fix is a one-line **additive** `GRANT SELECT` run by Eric (never by an agent; see FOR-512 / `DATA_PROTECTION.md`). The owner role `real_estate_app` is deliberately excluded from CI.
+**⚠️ Query-bound read access:** CI connects as `recent_sales_reader`, which is **SELECT-only on exactly the six tables** today's sources query (`properties`, `town_runs`, `property_detail_snapshots`, `property_renovation_scores`, `target_regions`, `property_source_links`). If a new table is added to `sources/google_cloud_postgresql/*.sql`, the nightly build will fail loudly with *permission denied* — that is expected, and the fix is a one-line **additive** `GRANT SELECT` run by Eric (never by an agent; see FOR-512 / `DATA_PROTECTION.md`). The owner role `real_estate_app` is deliberately excluded from CI.
 
-**Known limitation (by design):** only the Cloud SQL-backed pages (Signals Overview family) and `built_at` refresh nightly. The contract/proof/campaign/briefing pages read static fixture CSVs from `data/contracts/csv/` and show the same numbers every day — matching the old manual-deploy behavior.
+`property_source_links` was the sixth, added 2026-12-03 for
+`campaign_snapshot_live.sql` (the Zillow/Redfin coverage split on
+`/campaigns/middlesex-county-ma/spring-seller-signal-q2-2026`). It is the one
+case so far where the failure this paragraph predicts was caught *before* the
+nightly run rather than by it — see FOR-1781. The grant was applied as
+`real_estate_app` over the proxy and confirmed with
+`has_table_privilege('recent_sales_reader', 'public.property_source_links', 'SELECT')`.
+
+Two things that list is **not**:
+
+* It is not derived from `sql/roles/recent_sales_reader.sql` in
+  `recently-sold-real-estate`, and that file is not a substitute for it. That
+  file grants only `SELECT ON public.recent_sold_v2`, and its own comments still
+  assert that `property_renovation_scores` is denied — a table this dashboard
+  reads every night. Live grants have been widened additively outside it. **This
+  paragraph is the source of truth for CI's read surface; that file is not.**
+* It is not enforced. Nothing compares it to what `sources/*.sql` actually
+  reads, so it goes stale the moment someone forgets to edit it. FOR-1776
+  proposes a parse-only CI check that would assert the two agree.
+
+**Every page now refreshes nightly.** This paragraph previously recorded the opposite — that "the contract/proof/campaign/briefing pages read static fixture CSVs from `data/contracts/csv/` and show the same numbers every day" — and that stopped being true in two steps. `10708dd` (2026-04-15) deleted all ten sample-data proof, briefing and campaign pages. #13 (2026-12-03) rebuilt the four briefing and campaign pages on live warehouse queries. No page reads `data/contracts/csv/` any more; those CSVs remain only as contract-shape fixtures, and a page that rendered them would publish numbers frozen at 2026-04.
 
 ### Disabling / rollback
 

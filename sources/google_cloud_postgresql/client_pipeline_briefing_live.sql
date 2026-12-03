@@ -26,8 +26,14 @@
 -- SCOPING CAVEAT, surfaced on the page too: town_runs is keyed by `geography`,
 -- a town name, and carries no county. The only town -> county mapping available
 -- is target_regions.city, whose own DDL comment calls it "QA reference only".
--- Property-level metrics below do NOT depend on it — properties.county is
--- authoritative and indexed (rsre migration 014) — but the run-level metrics do.
+-- Property-level metrics below do not depend on target_regions.city; they use
+-- properties.county instead. That is NOT a stronger guarantee, and an earlier
+-- version of this comment claimed it was ("authoritative and indexed"), which
+-- was wrong in the reassuring direction. rsre migration 014 calls county "a
+-- nullable enrichment attribute" populated by scripts/backfill_county.py, so a
+-- property the backfill has not reached has county NULL, fails the predicate
+-- below, and drops out of the count silently. Indexed, yes
+-- (idx_properties_state_county). Guaranteed-populated, no. See FOR-1775.
 with scope_towns as (
     select distinct city as geography
     from target_regions
