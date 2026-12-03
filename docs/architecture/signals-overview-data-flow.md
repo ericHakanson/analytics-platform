@@ -906,18 +906,29 @@ through. Read from rsre's own migrations:
 |---|---|
 | `properties.county` | **The sound path.** Migration `014_add_county_to_properties.sql` adds it as "a nullable enrichment attribute derived from `public.target_regions`", indexed as `idx_properties_state_county (state, county)` explicitly for "dashboard filters and county-level rollups". It is **not** part of the property identity key. |
 | How it gets populated | `scripts/load_target_regions.py` then `scripts/backfill_county.py`. Because it is a backfill rather than a constraint, **coverage is never guaranteed** — exactly like `latitude`/`longitude`. |
-| The join underneath it | `(zip_code, state)` → `target_regions`, carrying `uq_target_regions_zip_state` and its own index. ZIP is the key, **paired with state**. Worth noting that the live `signals_overview_county_map.sql` joins on `p.zip_code = tr.zip_code` alone, dropping the second half of the declared key (§2.2). Harmless while `target_regions` is Massachusetts-only and ZIPs do not in practice straddle states — but it is the declared key half-used, in a table that now holds 12,003 out-of-state rows. |
+| The join underneath it | `(zip_code, state)` → `target_regions`, carrying `uq_target_regions_zip_state` and its own index. ZIP is the key, **paired with state**. Worth noting that the live `signals_overview_county_map.sql` joins on `p.zip_code = tr.zip_code` alone, dropping the second half of the declared key (§2.2). Harmless while `target_regions` is Massachusetts-only and ZIPs do not in practice straddle states — but it is the declared key half-used, in a table that now holds 12,003 out-of-state rows. One mitigation is accidental rather than designed: the select emits `p.state \|\| '-' \|\| tr.county`, pairing the *property's* state with the *join's* county, so a genuine mismatch would surface as a malformed id such as `NH-Essex` rather than quietly merging into the right bucket. |
 | `target_regions.city` | **Not a join key, and the schema says so twice.** Migration 015's header: "city is stored for QA / audit purposes only; it is NOT the join key." The column comment: "city name from CSV (QA reference only)." |
 | `town_runs` | **No county column at all** — 34 columns in migration `018_create_town_runs.sql`, not one of them county. Its geographic grain is `geography`, a town name. |
 
 So the two families of metric are not equally scopable, and the difference is structural:
 
 - **Property-level metrics** (anything counted from `properties`, `sales`,
-  `property_renovation_scores`) can be rolled up by county soundly, subject to the NULL coverage
-  caveat. That caveat is already visible on the live page: as [§2.2](#22-metric-definitions-as-written)
-  records, `signals_overview_county_map.sql` filters to `tr.county is not null and tr.county != ''`,
-  so a property whose ZIP is missing from `target_regions` silently drops out of the map while
-  remaining in the headline counts. Never let the two disagree without saying why.
+  `property_renovation_scores`) can be rolled up by county soundly, subject to a coverage caveat
+  that bites in **two different places by two different mechanisms.** They are easy to conflate —
+  an earlier draft of this section did:
+
+  | Where | Mechanism | Symptom |
+  |---|---|---|
+  | Anything reading `properties.county` | The backfill never ran, or ran before the ZIP was added to `TARGET_REGIONS.csv`, so the column is NULL. | The row fails any `county in (...)` predicate silently and drops out of the metric. Numerator and denominator often move together, so shares stay plausible while being wrong. |
+  | `signals_overview_county_map.sql` | The column is **never read at all.** County is recomputed per query: `left join target_regions tr on p.zip_code = tr.zip_code`, then filtered on `tr.county is not null and tr.county != ''`. | A property whose ZIP is absent from `target_regions` drops out of the map while remaining in the headline counts. |
+
+  Same root cause — a ZIP missing from `TARGET_REGIONS.csv` — and they fail independently.
+
+- **So the repo derives county two ways, and nothing reconciles them.** The map recomputes it at
+  query time; everything reading `properties.county` uses whatever the last `backfill_county.py` run
+  wrote. Edit `TARGET_REGIONS.csv` and the two diverge until the backfill is re-run, and no page
+  would show the divergence. Neither derivation is wrong on its own. Worth settling deliberately:
+  one derivation, or an explicit check that the two agree.
 - **Run-level metrics** (anything from `town_runs` — pass rates, stage counters, `late_sale_count`)
   **cannot**, not without mapping town → county through the one column the schema declares unfit for
   joining. Any county-scoped claim about pipeline health therefore rests on a join the DDL
