@@ -337,6 +337,38 @@ GitHub's native failed-workflow email to eric@fortisland.me is the backstop.
 when no run happens at all** — which is exactly what has been happening since
 August. See Finding 1.
 
+### 3.5 Since `5ddc512`, this dashboard's nightly deploy is shared
+
+Recorded 2026-12-03, the day it became true. `5ddc512` merged four pages — `pages/briefings/**` and
+`pages/campaigns/**` — plus two warehouse queries, `client_pipeline_briefing_live.sql` and
+`campaign_snapshot_live.sql`. Those pages are **outside this document's scope**; it covers
+`/signals-overview`. One property of them is not.
+
+`daily-refresh` builds and deploys the **whole project**, not one page:
+
+| Step | Line | Scope |
+|---|---|---|
+| `npm run sources:strict` | `daily-refresh.yml:148` | every source, including the two new ones |
+| `npx evidence build` | `:170` | every page |
+| `firebase deploy --only hosting` | `:173` | the whole site, and only if the build succeeded |
+
+So a page or source that fails to compile now stops `/signals-overview` from being refreshed, and
+the dashboard silently keeps serving the previous snapshot — the exact failure this document was
+written about.
+
+This is not hypothetical, for one specific reason: **`ci.yml` does not build pages.** It runs the
+vendored-tarball guard and the fail-fast validator and nothing else, so a green check on a pull
+request is not evidence that the pages in it compile. `evidence build` cannot run in CI at all —
+`evidence sources` queries Cloud SQL first, and pull-request CI holds no warehouse credential. The
+first compile of anything merged therefore happens in the nightly run, unattended.
+
+Two consequences worth keeping:
+
+- After any merge that adds or edits a page or source, **the next `daily-refresh` run is the test**.
+  Watch it rather than assume it.
+- This is the practical face of §8.4: SQL verified against a local Postgres and a page that compiles
+  are two separate claims, and only the nightly job tests the second one.
+
 ---
 
 ## 4. What `publishing_contracts` is, and whether `signals-overview` uses it
@@ -412,6 +444,10 @@ Consequence for anyone restoring those pages: the fixtures they were written aga
 the repo and still resolve, so a restored page **will build and will render numbers** — it simply
 renders April's samples. Rebuilding such a page on live warehouse data is a rewrite of its queries,
 not a revert of this commit.
+
+That rewrite has since happened. `5ddc512` (2026-12-03) put all four briefing and campaign pages
+back on `google_cloud_postgresql`, on two new source queries rather than the fixtures — the right
+way round. See §3.5 for the one way that now touches this dashboard.
 
 ---
 
@@ -1059,9 +1095,9 @@ assessed in [`client-report-tech-analysis.md`](../../client-report-tech-analysis
 | `firebase.json` | static hosting from `build/`, cleanUrls, cache headers, no `X-Frame-Options` |
 | `evidence.config.yaml` | title, Fort Island palette, datasource plugins (csv, duckdb, postgres) |
 | `pages/index.md` | client-side redirect → `/signals-overview` |
-| `pages/signals-overview.md` | the one real page; three SQL blocks |
+| `pages/signals-overview.md` | the page this document covers; three SQL blocks |
 | `sources/google_cloud_postgresql/connection.yaml` | 45-byte stub (name + type); credentials live in gitignored `connection.options.yaml` |
-| `sources/google_cloud_postgresql/signals_overview_{glance,state_map,county_map,funnel}.sql` | the four live queries |
+| `sources/google_cloud_postgresql/signals_overview_{glance,state_map,county_map,funnel}.sql` | the four queries behind `/signals-overview` (the directory holds six since `5ddc512`; see §3.5) |
 | `static/geo/us-states.geojson` | state polygons for the nationwide AreaMap; normalised to carry `name`, `state` (USPS) and `fips` |
 | `sources/publishing_contracts/` | in-memory DuckDB over `data/contracts/csv/*.csv` — unused by the live page |
 | `static/geo/ma-counties.geojson` | county polygons for the AreaMap |
