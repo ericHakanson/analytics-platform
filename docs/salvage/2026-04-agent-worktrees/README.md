@@ -8,8 +8,9 @@ files, preserved before the worktrees are cleared.
 
 Nothing here is placed at its original path. Most of it is an April version of
 a document `main` has since rewritten, so restoring it in place would be a
-regression, not a rescue. The four files marked **new** are the ones with no
-equivalent on `main` at all.
+regression, not a rescue. The files marked **new** are the ones with no
+equivalent on `main` at all - and there are four of them, all in the two page
+groups below.
 
 | file | worktree | status |
 |---|---|---|
@@ -22,7 +23,7 @@ equivalent on `main` at all.
 | `pages/campaigns/index.md` | `agent-aacc73a4` | **new** |
 | `pages/campaigns/middlesex-county-ma/spring-seller-signal-q2-2026.md` | `agent-aacc73a4` | **new** |
 | `docs/architecture/README.md` | `agent-ab2de132` | differs |
-| `docs/integrations/squarespace-integration-patterns.md` | `agent-ab2de132` | **new** |
+| `docs/integrations/squarespace-integration-patterns.md` | `agent-ab2de132` | superseded |
 | `docs/runbooks/local-development-and-publishing.md` | `agent-ab2de132` | differs |
 | `docs/architecture/adr-001-start-fresh-no-legacy-migration.md` | `agent-ac084870` | superseded |
 | `contracts/publishing/geographic_coverage.v1.schema.json` | `agent-af8fd186` | differs |
@@ -32,7 +33,17 @@ equivalent on `main` at all.
 
 - **new** — no equivalent anywhere on main
 - **differs** — an April version of a file main has since rewritten - reference only
-- **superseded** — main carries this ADR as docs/architecture/adr-001-start-fresh.md (same decision, same date, same FOR-261, rewritten and longer)
+- **superseded** — main carries the same document under a different filename,
+  rewritten and longer:
+  - `adr-001-start-fresh-no-legacy-migration.md` -> `docs/architecture/adr-001-start-fresh.md`
+    (same decision, same 2026-04-14 date, same FOR-261; 24 lines -> 37)
+  - `squarespace-integration-patterns.md` -> `docs/integrations/squarespace-integration.md`
+    (same title, same five-section shape; 82 lines -> 146)
+
+  Both were first classified **new** here. A path check misses a rename, and a
+  filename check misses one that also gained a word, which is how the second
+  one survived the pass that caught the first. Nothing was lost either way -
+  the cost of over-salvaging is a file kept twice.
 
 ## The two page groups are the substance here
 
