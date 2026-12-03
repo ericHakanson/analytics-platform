@@ -88,7 +88,33 @@ Manual dispatches bypass the guard and always deploy. They do **not** suppress t
 | Variable | `CLOUDSQL_INSTANCE_CONNECTION_NAME` | `recently-sold-real-estate:us-east1:recently-sold-postgres` |
 | Variable | `VITE_HUBSPOT_FORM_BASE_URL` | CTA base URL (validator-gated env var; currently the repo placeholder) |
 
-**⚠️ Password rotation coupling:** the CI DB password lives in **two places** — Secret Manager (`recent-sales-reader-db-password` in project `recently-sold-real-estate`, the source of truth, also used by other services) and base64-inside `EVIDENCE_CONNECTION_OPTIONS_YAML`. **Unverified:** that Secret Manager entry is named for `recent_sales_reader`, but CI authenticates as `signals_dashboard_reader` (below), so either the entry is misnamed or it is not the password CI uses. Check before relying on it for a rotation. **If the password rotates in Secret Manager, the GitHub secret must be rebuilt too** or the nightly build fails at the proxy step.
+**⚠️ Password rotation coupling:** the CI DB password lives in **two places** — Secret Manager in project `recently-sold-real-estate` and base64-inside the `EVIDENCE_CONNECTION_OPTIONS_YAML` GitHub secret. **If the password rotates in Secret Manager, the GitHub secret must be rebuilt too** or the nightly build fails at the proxy step.
+
+**Which Secret Manager entry is CI's.** Almost certainly
+`signals-dashboard-reader-db-password`, **not**
+`recent-sales-reader-db-password`. An earlier version of this paragraph named the
+latter as "the source of truth" for the CI password, which pointed a rotation
+the wrong way in both directions:
+
+* rotate `recent-sales-reader-db-password` expecting CI to be affected, rebuild
+  the GitHub secret from it, and CI breaks on a password that was never its own;
+* rotate `signals-dashboard-reader-db-password`, which is the one that matters,
+  and nothing here told you the GitHub secret must be rebuilt.
+
+The instance has five built-in roles and Secret Manager holds a DB password for
+three of them — `real-estate-agent-db-password`,
+`recent-sales-reader-db-password`, `signals-dashboard-reader-db-password` (listed
+2026-12-03). There is no entry for the owner `real_estate_app`, which is why the
+owner password cannot be fetched and owner-level work has to be typed in a real
+terminal.
+
+**Still an inference, for the same reason as the role name below:** the username
+in `EVIDENCE_CONNECTION_OPTIONS_YAML` has not been read by anyone, so the pairing
+of role to secret rests on the name matching the role that holds the grants, not
+on a direct check. Strong, not proven. **Before any rotation, confirm it** —
+rebuild the GitHub secret from a known entry and watch the proxy step, or sample
+`pg_stat_activity` during a run. Do not rotate on the strength of this paragraph
+alone; that is the mistake it exists to record.
 
 **⚠️ Query-bound read access:** CI connects as `signals_dashboard_reader`, which is **SELECT-only on exactly the six tables** today's sources query (`properties`, `town_runs`, `property_detail_snapshots`, `property_renovation_scores`, `target_regions`, `property_source_links`). If a new table is added to `sources/google_cloud_postgresql/*.sql`, the nightly build will fail loudly with *permission denied* — that is expected, and the fix is a one-line **additive** `GRANT SELECT` run by Eric (never by an agent; see FOR-512 / `DATA_PROTECTION.md`). The owner role `real_estate_app` is deliberately excluded from CI.
 
