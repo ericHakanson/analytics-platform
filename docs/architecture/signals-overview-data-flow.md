@@ -5,19 +5,27 @@ Read-only documentation of how data reaches
 (custom domain `https://signals.fortisland.me/signals-overview`).
 
 - **Written:** 2026-11-16
+- **Updated:** 2026-12-03 — §8 added (Evidence platform position); §7's open item on
+  Evidence licensing closed; Finding 1 marked resolved.
 - **Method:** every table, query file, workflow, script and identity below was read
   from a file in this repo or in
   `/Users/erichakanson/projects/recently-sold-real-estate` (rsre), or from the
   GitHub API. Anything inferred rather than read is marked
   **[unverified]**.
-- **Scope:** documentation only. No pipeline, workflow, dashboard or database was
-  changed, and no `daily-refresh` / `workflow_dispatch` run was triggered
-  (FOR-512 / `DATA_PROTECTION.md`).
+- **Scope:** documentation only *as originally written*. No pipeline, workflow, dashboard or
+  database was changed on 2026-11-16, and no `daily-refresh` / `workflow_dispatch` run was
+  triggered then (FOR-512 / `DATA_PROTECTION.md`). Later sessions did act on Findings 1–4
+  with explicit approval; each is marked where it was fixed.
 
-> **Headline:** the dashboard is not broken — it is **frozen**. The last
+> **Headline (2026-11-16):** the dashboard is not broken — it is **frozen**. The last
 > successful build was **2026-08-26**, and the `daily-refresh` workflow has been
 > in GitHub state `disabled_inactivity` ever since. See
 > [Finding 1](#finding-1--the-nightly-refresh-is-not-running-root-cause-confirmed).
+>
+> **Status 2026-12-03 — resolved.** `daily-refresh` is `active` again and the last four
+> scheduled runs all succeeded, most recently **2026-12-03T05:08:38Z**. The freeze is
+> history; the diagnosis below is kept because the *failure mode* is not — a scheduled
+> workflow that is disabled rather than failing still raises no alert.
 
 ---
 
@@ -56,7 +64,7 @@ flowchart TD
     subgraph GHA["GitHub Actions — .github/workflows/daily-refresh.yml"]
         WIF["google-github-actions/auth@v2 (WIF, no stored key)<br/>SA analytics-refresh@fort-island-signals.iam.gserviceaccount.com"]
         PROXY["Cloud SQL Auth Proxy v2.14.1 on 127.0.0.1:5432<br/>--quota-project recently-sold-real-estate"]
-        SRC["npm run sources:strict → evidence sources<br/>pg user recent_sales_reader (SELECT-only)"]
+        SRC["npm run sources:strict → evidence sources<br/>pg user signals_dashboard_reader (SELECT-only)"]
         BUILD["NODE_ENV=production npx evidence build<br/>(DuckDB/parquet materialisation → ./build)"]
         DEP["npx firebase-tools@13 deploy --only hosting<br/>--project fort-island-signals"]
         WIF --> PROXY --> SRC --> BUILD --> DEP
@@ -182,11 +190,20 @@ Exactly five tables, all in schema `public` of database `real_estate`:
 | `property_renovation_scores` | glance, funnel | properties scored / candidates (`model_version = 'v2'`), funnel stages 3–4 |
 | `target_regions` | county_map | ZIP → county lookup |
 
-This set matches the `recent_sales_reader` grant exactly (see the firebase
-deployment runbook): CI is SELECT-only on these five tables, so **adding a table
-to any file in `sources/google_cloud_postgresql/` fails the nightly build with
-`permission denied` until Eric runs an additive `GRANT SELECT`.** Never an agent
-(FOR-512).
+All five are granted to **`signals_dashboard_reader`**, the dashboard's own role from
+FOR-589 — *not* to `recent_sales_reader`, which the runbook named as CI's user until
+`ed6a432` (#16) and which held SELECT on **none** of them. Read from `pg_class.relacl` and
+`information_schema.role_table_grants` on 2026-12-03: the two roles' grants did not
+overlap at all, and `recent_sales_reader` has no role memberships, so there was no
+inheritance path either. `sql/roles/recent_sales_reader.sql` in `recently-sold-real-estate`
+describes `recent_sales_reader` accurately and was never the file governing this set;
+`signals_dashboard_reader` has no definition file anywhere (FOR-1782).
+
+`property_source_links` became a **sixth** granted table on 2026-12-03, for the campaign
+query (§3.5). CI is SELECT-only on those six, so **adding a table to any file in
+`sources/google_cloud_postgresql/` fails the nightly build with `permission denied` until
+Eric runs an additive `GRANT SELECT`.** That fired for real on 2026-12-03 — see §3.5.
+Never an agent (FOR-512).
 
 ### 2.2 Metric definitions, as written
 
@@ -292,7 +309,7 @@ account key**:
 | WIF provider | secret `GCP_WORKLOAD_IDENTITY_PROVIDER`, resource name `projects/865507417479/.../github-provider` (as recorded in `docs/runbooks/firebase-deployment.md`) |
 | Service account impersonated | secret `GCP_SERVICE_ACCOUNT` = **`analytics-refresh@fort-island-signals.iam.gserviceaccount.com`** |
 | Cloud SQL instance | repo **variable** `CLOUDSQL_INSTANCE_CONNECTION_NAME` = `recently-sold-real-estate:us-east1:recently-sold-postgres` |
-| DB role used by Evidence | `recent_sales_reader` (SELECT-only on the five tables above); owner role `real_estate_app` deliberately excluded from CI |
+| DB role used by Evidence | `signals_dashboard_reader` (FOR-589) — SELECT-only on the five tables above plus `property_source_links`, granted 2026-12-03 (§3.5). The runbook named `recent_sales_reader` here and was wrong until `ed6a432` (#16) (FOR-1782). Owner role `real_estate_app` deliberately excluded from CI |
 
 Secret values were not read and are not reproduced here. The DB host/user/password
 reach the build as `secrets.EVIDENCE_CONNECTION_OPTIONS_YAML`, written **verbatim**
@@ -328,6 +345,98 @@ GitHub's native failed-workflow email to eric@fortisland.me is the backstop.
 **Both alert paths only fire when a run executes and ends badly. Neither fires
 when no run happens at all** — which is exactly what has been happening since
 August. See Finding 1.
+
+### 3.5 Since `5ddc512`, this dashboard's nightly deploy is shared
+
+Recorded 2026-12-03, the day it became true. `5ddc512` merged four pages — `pages/briefings/**` and
+`pages/campaigns/**` — plus two warehouse queries, `client_pipeline_briefing_live.sql` and
+`campaign_snapshot_live.sql`. Those pages are **outside this document's scope**; it covers
+`/signals-overview`. One property of them is not.
+
+`daily-refresh` builds and deploys the **whole project**, not one page:
+
+| Step | Line | Scope |
+|---|---|---|
+| `npm run sources:strict` | `daily-refresh.yml:148` | every source, including the two new ones |
+| `npx evidence build` | `:170` | every page |
+| `firebase deploy --only hosting` | `:173` | the whole site, and only if the build succeeded |
+
+So a page or source that fails to compile now stops `/signals-overview` from being refreshed, and
+the dashboard silently keeps serving the previous snapshot — the exact failure this document was
+written about.
+
+This is not hypothetical, for one specific reason: **`ci.yml` does not build pages.** It runs the
+vendored-tarball guard and the fail-fast validator and nothing else, so a green check on a pull
+request is not evidence that the pages in it compile. `evidence build` cannot run in CI at all —
+`evidence sources` queries Cloud SQL first, and pull-request CI holds no warehouse credential. The
+first compile of anything merged therefore happens in the nightly run, unattended.
+
+Two consequences worth keeping:
+
+- After any merge that adds or edits a page or source, **the next `daily-refresh` run is the test**.
+  Watch it rather than assume it.
+- This is the practical face of §8.4: SQL verified against a local Postgres and a page that compiles
+  are two separate claims, and only the nightly job tests the second one.
+
+#### The first instance, same day
+
+This stopped being hypothetical within the hour. `campaign_snapshot_live.sql`, added by `5ddc512`,
+reads **`property_source_links`** — the only reference to that table anywhere on `main`. It is not
+one of the five tables `signals_dashboard_reader` can read (§2.1). Left alone, that produces:
+
+```
+sources:strict → permission denied for table property_source_links
+   → job aborts; build and deploy never run
+   → /signals-overview keeps serving the previous day's snapshot
+```
+
+The step order makes this unconditional: `sources:strict` (`:148`), `evidence build` (`:169`) and
+`firebase deploy` (`:173`) are sequential with **no `if` guards**, so a source failure takes the
+deploy with it. Only the alert step is conditional (`if: cancelled() || failure()`, `:184`) — which
+is the good news: this failure *is* loud, unlike the absent-run case in Finding 1.
+
+The other query added by the same commit, `client_pipeline_briefing_live.sql`, is clean — it reads
+`properties`, `property_renovation_scores`, `target_regions` and `town_runs`, all four already read
+nightly. **One table, one query, one grant.**
+
+**Resolved — but only on the second attempt, and the first one is the lesson.** A grant
+went in the same afternoon and was confirmed with
+`has_table_privilege('recent_sales_reader', 'public.property_source_links', 'SELECT')`
+returning `t`, the tracking issue was closed, and `4e6376c` (#15) wrote a six-table list
+into the runbook on that basis. All three steps took the runbook at its word that CI
+connects as `recent_sales_reader`. It does not (§2.1), so the privilege landed on a role
+the nightly job never opens a connection with and the build was still going to fail.
+
+Eric then ran it against the right role:
+
+```sql
+GRANT SELECT ON public.property_source_links TO signals_dashboard_reader;
+```
+
+Confirmed from two sides: `information_schema.role_table_grants` lists
+`signals_dashboard_reader` on all six tables, and
+`has_table_privilege('signals_dashboard_reader', 'public.property_source_links', 'SELECT')`
+returns `t`. `recent_sales_reader` keeps the stray grant on that one table — harmless, and
+left in place rather than revoked, since revoking is not an agent's call and it costs
+nothing.
+
+The way the first attempt passed review is the part worth keeping. `has_table_privilege` answers the
+question it is asked, and the question named the principal — so a verification that looked
+exactly like proof returned `t` while testing a role nothing uses. One unchecked sentence
+about CI's identity propagated into this document, the runbook, and two issues, and the
+check designed to catch it inherited the same assumption. A privilege test is only as good
+as the role name in it, and that name has to come from the connection, not from prose.
+
+Two things this illustrates beyond the specific fix:
+
+1. **The runbook called it in advance**, down to the remedy and who may apply it. The grant note in
+   §2.1 is not boilerplate — it is a live constraint that a merge can trip, and it did.
+2. A page nobody has looked at can now stop this dashboard refreshing. That is the coupling this
+   section exists to record, and the cost of it is a day of staleness per unvalidated merge.
+
+The fix is an additive `GRANT SELECT` on one table, **which only Eric runs** (FOR-512 /
+`DATA_PROTECTION.md`); reverting the campaign half of `5ddc512` is the alternative. Neither is an
+agent's call. Tracked as FOR-1781.
 
 ---
 
@@ -368,8 +477,49 @@ Dependency answer, precisely:
 - The fixture values are frozen sample data (e.g. `signals_overview.csv`:
   `sale_events_30d=284`, `high_band_candidate_count=127`, `data_as_of=2026-04-14`,
   `model_version=v1`). They are **not** live numbers and must never be presented
-  as such. The runbook records this as a known limitation by design: only the
-  Cloud SQL-backed Signals Overview family and `built_at` refresh nightly.
+  as such. The runbook used to call this a "known limitation (by design)" — only the Cloud
+  SQL-backed Signals Overview family and `built_at` refreshing nightly. `4e6376c` (#15)
+  deleted that paragraph, and rightly: with no page reading these CSVs, every page that
+  exists *does* refresh nightly, so the limitation had no page left to apply to. It is the
+  fixtures that are frozen, not any published number.
+- **How frozen:** the CSVs carry `data_as_of` of **2026-04-13** or **2026-04-14**, and
+  `data/contracts/csv/` has not been touched in git since **`e755f3f` (2026-04-15)**. Any page
+  rendering a `publishing_contracts` source publishes eight-month-old sample numbers with no
+  visual signal that they are samples.
+- **Their shape, which is easy to mis-state:** six of the nine CSVs hold a single row
+  (`campaign_snapshot`, `client_pipeline_briefing`, `market_proof_overview`,
+  `market_sale_activity`, `signals_overview`); the other three are small breakdowns —
+  `signals_overview_county` and `geographic_coverage` 14 rows each,
+  `market_sale_activity_weekly` 12, `market_sale_activity_geography` 6. They are
+  contract-*shape* fixtures: enough rows to exercise a template, never enough to be evidence.
+
+### 4.1 Why no page consumes them any more
+
+The pages these fixtures were built for existed and were deliberately deleted. Commit
+**`10708dd`** (2026-04-15) is the cleanest statement of the sample-data-to-live transition in this
+repo's history, and it says so in its own words:
+
+> - Build pages/signals-overview.md backed by live postgres data
+> - **Remove all prior sample-data proof/briefing/campaign pages**
+> - Redirect root to /signals-overview
+
+It removed ten pages in one commit — all four under `pages/briefings/` and `pages/campaigns/`, and
+all six under `pages/proof/` — in the same change that registered `@evidence-dev/postgres` and added
+`sources/google_cloud_postgresql/`.
+
+The sequence that day is worth keeping, because it reads as a decision rather than a cleanup:
+`e755f3f` at **10:20** expanded the contract schemas and *added* geography breakdown pages;
+`10708dd` at **16:00**, five hours and forty minutes later, deleted every page that fed from them and
+pointed the site at live Postgres instead.
+
+Consequence for anyone restoring those pages: the fixtures they were written against are still in
+the repo and still resolve, so a restored page **will build and will render numbers** — it simply
+renders April's samples. Rebuilding such a page on live warehouse data is a rewrite of its queries,
+not a revert of this commit.
+
+That rewrite has since happened. `5ddc512` (2026-12-03) put all four briefing and campaign pages
+back on `google_cloud_postgresql`, on two new source queries rather than the fixtures — the right
+way round. See §3.5 for the one way that now touches this dashboard.
 
 ---
 
@@ -437,6 +587,12 @@ operations DB anywhere in this repo.
 
 ### Finding 1 — the nightly refresh is not running (root cause confirmed)
 
+> **Resolved 2026-12-03.** The workflow was re-enabled with Eric's explicit approval and the
+> schedule has held: `daily-refresh` reports state `active`, and the last four scheduled runs
+> all succeeded (most recent **2026-12-03T05:08:38Z**). Everything below is the original
+> 2026-11-16 diagnosis, kept because the gap it identifies — **no alert can fire for a
+> workflow that never starts** — is still open. See [§7](#7-open-items-this-document-could-not-verify).
+
 | Evidence | Value |
 |---|---|
 | Workflow state (GitHub API) | **`disabled_inactivity`** |
@@ -459,8 +615,8 @@ Consequences:
   the one failure mode FOR-591's hardening does not cover: it made failures loud,
   not absences.
 - Re-enabling is a UI/API action in the repo's Actions tab (or any push to
-  `main`). **Not done here** — out of scope for a read-only task, and it would
-  immediately trigger a deploy.
+  `main`). **Not done in the 2026-11-16 session** — out of scope for a read-only task, and
+  it would immediately trigger a deploy. It was done later, on request; see the note above.
 
 Worth noting for whatever replaces this: the freeze is a property of *GitHub cron*
 plus *repo inactivity*, not of Evidence or Firebase. A refresh driven from the
@@ -711,8 +867,8 @@ visible, debuggable failure, and is worth doing on its own merits.
 
 **Measured 2026-11-16** with read-only `SELECT`s against `real_estate`
 (`SET default_transaction_read_only = on` plus `BEGIN READ ONLY`, as
-`signals_dashboard_reader` — the dashboard's own read-only role, narrower than
-`recent_sales_reader` and already holding the grants on `properties`).
+`signals_dashboard_reader` — the dashboard's own read-only role, holding the grants on
+`properties` that `recent_sales_reader` does not; the two sets are disjoint, not nested).
 
 | | rows |
 |---|---|
@@ -810,8 +966,45 @@ The Massachusetts rows' `max(created_at)` was **2026-11-16 23:26 UTC**, minutes
 before this query ran. The Mini has been writing to Cloud SQL continuously
 throughout the dashboard's three-month staleness. That independently confirms
 Finding 1 from the data side: the outage was entirely publish-side, and no
-collected data was lost — tonight's run has about three months of accumulated
-Massachusetts data waiting for it.
+collected data was lost — the first run after the unfreeze had about three months of
+accumulated Massachusetts data waiting for it.
+
+#### What can and cannot be scoped by county
+
+The four NULL-county rows above are not an anomaly; they are the designed behaviour showing
+through. Read from rsre's own migrations:
+
+| | |
+|---|---|
+| `properties.county` | **The sound path.** Migration `014_add_county_to_properties.sql` adds it as "a nullable enrichment attribute derived from `public.target_regions`", indexed as `idx_properties_state_county (state, county)` explicitly for "dashboard filters and county-level rollups". It is **not** part of the property identity key. |
+| How it gets populated | `scripts/load_target_regions.py` then `scripts/backfill_county.py`. Because it is a backfill rather than a constraint, **coverage is never guaranteed** — exactly like `latitude`/`longitude`. |
+| The join underneath it | `(zip_code, state)` → `target_regions`, carrying `uq_target_regions_zip_state` and its own index. ZIP is the key, **paired with state**. Worth noting that the live `signals_overview_county_map.sql` joins on `p.zip_code = tr.zip_code` alone, dropping the second half of the declared key (§2.2). Harmless while `target_regions` is Massachusetts-only and ZIPs do not in practice straddle states — but it is the declared key half-used, in a table that now holds 12,003 out-of-state rows. One mitigation is accidental rather than designed: the select emits `p.state \|\| '-' \|\| tr.county`, pairing the *property's* state with the *join's* county, so a genuine mismatch would surface as a malformed id such as `NH-Essex` rather than quietly merging into the right bucket. |
+| `target_regions.city` | **Not a join key, and the schema says so twice.** Migration 015's header: "city is stored for QA / audit purposes only; it is NOT the join key." The column comment: "city name from CSV (QA reference only)." |
+| `town_runs` | **No county column at all** — 34 columns in migration `018_create_town_runs.sql`, not one of them county. Its geographic grain is `geography`, a town name. |
+
+So the two families of metric are not equally scopable, and the difference is structural:
+
+- **Property-level metrics** (anything counted from `properties`, `sales`,
+  `property_renovation_scores`) can be rolled up by county soundly, subject to a coverage caveat
+  that bites in **two different places by two different mechanisms.** They are easy to conflate —
+  an earlier draft of this section did:
+
+  | Where | Mechanism | Symptom |
+  |---|---|---|
+  | Anything reading `properties.county` | The backfill never ran, or ran before the ZIP was added to `TARGET_REGIONS.csv`, so the column is NULL. | The row fails any `county in (...)` predicate silently and drops out of the metric. Numerator and denominator often move together, so shares stay plausible while being wrong. |
+  | `signals_overview_county_map.sql` | The column is **never read at all.** County is recomputed per query: `left join target_regions tr on p.zip_code = tr.zip_code`, then filtered on `tr.county is not null and tr.county != ''`. | A property whose ZIP is absent from `target_regions` drops out of the map while remaining in the headline counts. |
+
+  Same root cause — a ZIP missing from `TARGET_REGIONS.csv` — and they fail independently.
+
+- **So the repo derives county two ways, and nothing reconciles them.** The map recomputes it at
+  query time; everything reading `properties.county` uses whatever the last `backfill_county.py` run
+  wrote. Edit `TARGET_REGIONS.csv` and the two diverge until the backfill is re-run, and no page
+  would show the divergence. Neither derivation is wrong on its own. Worth settling deliberately:
+  one derivation, or an explicit check that the two agree.
+- **Run-level metrics** (anything from `town_runs` — pass rates, stage counters, `late_sale_count`)
+  **cannot**, not without mapping town → county through the one column the schema declares unfit for
+  joining. Any county-scoped claim about pipeline health therefore rests on a join the DDL
+  disclaims. State the grain, or don't make the claim.
 
 ---
 
@@ -824,7 +1017,154 @@ Massachusetts data waiting for it.
 | Whether FOR-786 (town default) or FOR-793 (pre-write gate) was the proximate stop on 2026-08-02 | Needs the Mini's `.env` and deploy history; not readable from this machine | Compare the Mini's deployed `SOLD_DISCOVERY_MODE` and deploy timestamps against the two commit dates (Finding 5) |
 | Current shard coverage (88 municipalities, Essex + Middlesex) | Stated by the briefing as of 2026-04-13 | `scripts/ema_shards.py` on the Mini + recent `town_runs.geography` distinct values |
 | Whether the Aug-20 → Aug-26 window already shows the FOR-1014 `LATE_SALE` lift | Same DB access gap | `town_runs.late_sale_count` by `cycle_date` across August |
-| Evidence.dev licensing/pricing position | Out of scope for this doc | Separate evaluation |
+| ~~Evidence.dev licensing/pricing position~~ | **Closed 2026-12-03** | Answered in [§8](#8-platform-position--the-evidence-framework-underneath) and in `evidence-platform-reassessment.md`: v40 is MIT and unpublished since 2026-02-06; Studio Team is $2,500/mo; Core is declined, not deferred |
+
+---
+
+## 8. Platform position — the Evidence framework underneath
+
+Added 2026-12-03. The full workup, covering all four places Evidence touches the business, is
+[`evidence-platform-reassessment.md`](../../evidence-platform-reassessment.md). This section records
+only what bears on `/signals-overview`.
+
+> **A word about "frozen."** The headline at the top of this document uses it for the dashboard's
+> **data**, which was stale and is now refreshing again. This section uses it for the **framework**,
+> which is no longer published upstream. Two unrelated problems: the first is fixed, the second is
+> permanent and accepted.
+
+### 8.1 The position, in one line
+
+This dashboard is built on Evidence **v40** (`@evidence-dev/evidence@40.1.8`), which is no longer
+published upstream and never will be again. **Staying on it is a decision, not a deferral** — there
+is no migration pending and none is planned.
+
+### 8.2 What changed upstream
+
+| Fact | Verified against |
+|---|---|
+| The **entire `@evidence-dev` npm scope** — framework, SDK, every datasource plugin, `universal-sql` — last published **2026-02-06** | registry.npmjs.org |
+| `@evidence-dev/evidence@40.1.8`, still MIT-licensed | same |
+| **Evidence Core** announced **2026-08-26** as the open-source framework behind Evidence Studio; v40 is now described upstream as "our previous open-source project" | evidence.dev/blog/evidence-core |
+| The GitHub repo is active — pushed 2026-12-02, Core at tag `v2.2.1` — but what it ships is Core, not v40 | GitHub API |
+| **Core queries the warehouse live**, self-hosts as a **Docker container**, and has **no static build command** (`serve`, not `build`) | docs.evidence.dev/self-host, /cli/commands |
+| **Self-hosted Core forces HTTP Basic Auth** — the server refuses to start on a non-localhost `--host` without credentials, and the documented bypass is for private networks (VPN, Tailscale, internal VPC) | docs.evidence.dev/cli/commands |
+| Self-hosted Core has no access controls, no row-level security, no embedded analytics | Evidence's own Self-Host vs Studio table |
+| Studio Team is **$2,500/month** flat; row-level rules and embedding are Enterprise, custom-priced | evidence.dev/pricing |
+
+### 8.3 Why Core is not this dashboard's upgrade path
+
+Everything in [§3](#3-refresh-mechanics) depends on the build producing a **static artifact**:
+`npm ci` → `evidence build` → `firebase deploy`, leaving HTML and parquet on a CDN. The only
+database credential involved lives in a GitHub secret and is used for the length of one nightly run.
+Nothing holds a credential at rest and there is no server to attack.
+
+Core replaces that with a long-running container holding a live warehouse credential, and then
+requires Basic Auth in front of it — which a public, no-login dashboard cannot have. For this
+workload Core is not a newer version of what runs here. It is a different architecture that costs
+the hosting model and the security posture and returns nothing this page needs.
+
+**Declined deliberately.** Not deferred.
+
+### 8.4 What the freeze actually risks
+
+Measured on this repo, 2026-12-03:
+
+```
+npm audit            → 58 advisories: 11 critical, 21 high, 25 moderate, 1 low
+npm audit --omit=dev → identical
+```
+
+Four `@evidence-dev` packages report **no fix available**, because no newer version exists.
+
+**This is not a breach risk.** The root CVEs are Storybook and Vitest dev-server issues plus a long
+tail of transitive DoS/ReDoS in `brace-expansion`, `minimatch`, `js-yaml`, `lodash`, `nanoid`,
+`devalue` and `browserslist`. What gets deployed is static HTML and parquet — no server, no Node
+runtime at request time, nothing listening.
+
+**The real risk is a build break with no upstream fix**: one day a transitive dependency, a Node
+release or a platform change stops `evidence build` from working, and nobody is shipping a v40 patch.
+
+**And verifying SQL is not verifying a page.** The two halves of this stack fail independently, and
+only one of them can be checked without warehouse credentials. A query can be proved correct against
+a local Postgres loaded with rsre's own migrations — columns, joins, semantics all exercised against
+real DDL — while the page that renders it has never been compiled, because `evidence build` runs
+`evidence sources` against the live warehouse first and nothing short of that exercises the
+component set, the query references or the template syntax. §8.6 is the list of ways that second
+half fails silently, and a frozen toolchain is why nobody upstream will make those failures louder.
+Treat "the SQL is verified" and "the page builds" as two separate claims; do not let the first stand
+in for the second.
+
+Two standing consequences worth writing down rather than rediscovering:
+
+1. This repo can never pass a clean `npm audit` again. If a client, partner or contract asks for a
+   dependency-scan report, that is a conversation, not a green tick.
+2. Never run Storybook or Vitest in CI or on a public host — most of the criticals are theirs, and
+   nothing here needs them at build time.
+
+### 8.5 The pinning now in place
+
+All on `main` as of 2026-12-03:
+
+| Guard | Where |
+|---|---|
+| Lockfile tracked in git | `package-lock.json` (424 KB) |
+| CI installs from the lockfile, never a fresh resolve | `.github/workflows/daily-refresh.yml:96` — `npm ci` |
+| Node pinned in CI | `setup-node@v4`, `node-version: '20'` |
+| Node pinned locally, so local builds match CI | `.nvmrc` → `20` |
+| The 13 irreplaceable tarballs held in-repo | `vendor/evidence-dev/` (8.2 MB), each verified against its lockfile `integrity` hash |
+| The kit cannot silently rot | `scripts/validate-vendored-evidence.mjs`, run by `.github/workflows/ci.yml:38` **before** `npm ci` |
+| Restore procedure, cwd-independent | `scripts/restore-vendored-evidence.sh` — `--seed-only` rehearses it without touching `node_modules` |
+
+Only those 13 `@evidence-dev` packages are vendored, deliberately: they are the ones for which no
+newer version will ever exist and the publisher has moved on. The other ~900 packages in the tree
+are ordinary maintained libraries, and vendoring them all would put 719 MB in git for a much smaller
+risk reduction.
+
+**Tested, not assumed.** Seeding a fresh, empty npm cache with only the 13 tarballs put all 13
+lockfile integrity hashes in place, and `npm ci` against that cache then completed in 7 seconds —
+exit 0, 865 packages, with `evidence@40.1.8`, `core-components@5.4.2`, `sdk@4.0.2`,
+`tailwind@3.1.4` and `universal-sql@3.0.1` all installed at their pinned versions.
+
+**Local/CI drift was worse than assumed.** The machine this was written on runs **Node v25.6.0**;
+CI pins **Node 20**. A toolchain last published in February 2026 was never tested against Node 25,
+so a local build succeeding or failing told you nothing about CI, and vice versa. That is what
+`.nvmrc` closes. Note that `scripts/restore-vendored-evidence.sh` refuses to run `npm ci` on the
+wrong Node major for exactly this reason — `npm ci` deletes `node_modules` before rebuilding.
+
+### 8.6 The documentation trap — read this before editing `pages/signals-overview.md`
+
+`docs.evidence.dev` now documents **only Core**, and is written Studio-first. There is no longer a
+live documentation site describing the version this repo runs.
+
+Verified today against the installed `@evidence-dev/core-components@5.4.2`:
+
+| | This repo (v40) | Current docs (Core) |
+|---|---|---|
+| Map syntax | Svelte components — `<AreaMap/>`, `<PointMap/>` (`pages/signals-overview.md:59`) | Markdoc — `{% point_layer %}` nested in `{% map %}` |
+| Engine | Leaflet for `PointMap` / `AreaMap` / `BubbleMap`; ECharts with bundled GeoJSON for `USMap` | Mapbox GL / MapLibre |
+| Longitude prop | **`long`** — `PointMap.svelte` exports `lat` and `long` | `lng` |
+
+Anyone, human or agent, who reads the current documentation and writes code for this repo will
+produce something that silently renders nothing. This is the most likely way to break this page.
+
+Two constraints in the same family, both verified on `main` and both easy to get wrong from
+general SvelteKit knowledge:
+
+- **There is no `$lib` alias.** `svelte.config.js` defines exactly one alias — `$content` →
+  `content/`. Components live in `components/layout/` and `components/blocks/`. An import written
+  as `$lib/...` will not resolve.
+- **The components this page is proven to build with** are `BigValue`, `DataTable`, `Column`,
+  `AreaMap` and `FunnelChart`. Anything beyond that set is untested in this project.
+
+### 8.7 The exit trigger
+
+Stay on v40 here. Revisit only if **the build breaks with no upstream fix**. The destination in that
+case is own-stack static generation — **not** Core and not Studio.
+
+The per-client report product has a different and more demanding version of this question
+(per-client isolation, monthly freeze, a build matrix that multiplies the frozen toolchain). That is
+assessed in [`client-report-tech-analysis.md`](../../client-report-tech-analysis.md) and
+[`evidence-platform-reassessment.md`](../../evidence-platform-reassessment.md), not here.
 
 ---
 
@@ -838,17 +1178,24 @@ Massachusetts data waiting for it.
 | `firebase.json` | static hosting from `build/`, cleanUrls, cache headers, no `X-Frame-Options` |
 | `evidence.config.yaml` | title, Fort Island palette, datasource plugins (csv, duckdb, postgres) |
 | `pages/index.md` | client-side redirect → `/signals-overview` |
-| `pages/signals-overview.md` | the one real page; three SQL blocks |
+| `pages/signals-overview.md` | the page this document covers; three SQL blocks |
 | `sources/google_cloud_postgresql/connection.yaml` | 45-byte stub (name + type); credentials live in gitignored `connection.options.yaml` |
-| `sources/google_cloud_postgresql/signals_overview_{glance,state_map,county_map,funnel}.sql` | the four live queries |
+| `sources/google_cloud_postgresql/signals_overview_{glance,state_map,county_map,funnel}.sql` | the four queries behind `/signals-overview` (the directory holds six since `5ddc512`; see §3.5) |
 | `static/geo/us-states.geojson` | state polygons for the nationwide AreaMap; normalised to carry `name`, `state` (USPS) and `fips` |
-| `sources/publishing_contracts/` | in-memory DuckDB over `data/contracts/csv/*.csv` — unused by the live page |
+| `sources/publishing_contracts/` | in-memory DuckDB over `data/contracts/csv/*.csv` — read by no page on `main` (§4.1) |
 | `static/geo/ma-counties.geojson` | county polygons for the AreaMap |
 | `.github/workflows/daily-refresh.yml` | nightly rebuild + deploy (currently `disabled_inactivity`) |
 | `docs/runbooks/firebase-deployment.md` | deploy/CI runbook; secrets & variables table; troubleshooting |
 | `docs/EVIDENCE_ANALYTICS_BRIEFING.md` | cross-repo map into rsre |
 | `docs/architecture/publishing-contracts.md` | the curated-contract stance |
 | `queries/`, `components/blocks/`, `content/assets/` | scaffolding for the unbuilt contract-backed pages |
+| `.nvmrc` | `20` — pins local Node to match CI (§8.5) |
+| `vendor/evidence-dev/` | the 13 frozen `@evidence-dev` tarballs named by `package-lock.json`, verified against their `integrity` hashes (§8.5) |
+| `scripts/validate-vendored-evidence.mjs` | re-checks the vendored kit against the lockfile; runs in `ci.yml` before `npm ci`, zero npm deps |
+| `scripts/restore-vendored-evidence.sh` | cwd-independent restore from `vendor/`; `--seed-only` rehearses without touching `node_modules` |
+| `.github/workflows/ci.yml` | lint/validate workflow; carries the vendored-tarball guard |
+| `evidence-platform-reassessment.md` | Dec-2026 reassessment of Evidence across all four workloads (source for §8) |
+| `client-report-tech-analysis.md` | per-client monthly report technology assessment (workload 4) |
 
 **Producer repo (`recently-sold-real-estate`, tip `79bd3a7` on `main`)**
 
