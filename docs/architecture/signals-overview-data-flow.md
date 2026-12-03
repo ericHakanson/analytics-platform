@@ -193,7 +193,8 @@ Exactly five tables, all in schema `public` of database `real_estate`:
 This set matches the `recent_sales_reader` grant exactly (see the firebase
 deployment runbook): CI is SELECT-only on these five tables, so **adding a table
 to any file in `sources/google_cloud_postgresql/` fails the nightly build with
-`permission denied` until Eric runs an additive `GRANT SELECT`.** Never an agent
+`permission denied` until Eric runs an additive `GRANT SELECT`.** This fired for real on
+2026-12-03 — see §3.5. Never an agent
 (FOR-512).
 
 ### 2.2 Metric definitions, as written
@@ -368,6 +369,38 @@ Two consequences worth keeping:
   Watch it rather than assume it.
 - This is the practical face of §8.4: SQL verified against a local Postgres and a page that compiles
   are two separate claims, and only the nightly job tests the second one.
+
+#### The first instance, same day
+
+This stopped being hypothetical within the hour. `campaign_snapshot_live.sql`, added by `5ddc512`,
+reads **`property_source_links`** — the only reference to that table anywhere on `main`. It is not
+one of the five tables `recent_sales_reader` can read (§2.1). So:
+
+```
+sources:strict → permission denied for table property_source_links
+   → job aborts; build and deploy never run
+   → /signals-overview keeps serving the previous day's snapshot
+```
+
+The step order makes this unconditional: `sources:strict` (`:148`), `evidence build` (`:169`) and
+`firebase deploy` (`:173`) are sequential with **no `if` guards**, so a source failure takes the
+deploy with it. Only the alert step is conditional (`if: cancelled() || failure()`, `:184`) — which
+is the good news: this failure *is* loud, unlike the absent-run case in Finding 1.
+
+The other query added by the same commit, `client_pipeline_briefing_live.sql`, is clean — it reads
+`properties`, `property_renovation_scores`, `target_regions` and `town_runs`, all four already read
+nightly. **One table, one query, one grant.**
+
+Two things this illustrates beyond the specific fix:
+
+1. **The runbook called it in advance**, down to the remedy and who may apply it. The grant note in
+   §2.1 is not boilerplate — it is a live constraint that a merge can trip, and it did.
+2. A page nobody has looked at can now stop this dashboard refreshing. That is the coupling this
+   section exists to record, and the cost of it is a day of staleness per unvalidated merge.
+
+The fix is an additive `GRANT SELECT` on one table, **which only Eric runs** (FOR-512 /
+`DATA_PROTECTION.md`); reverting the campaign half of `5ddc512` is the alternative. Neither is an
+agent's call. Tracked as FOR-1781.
 
 ---
 
