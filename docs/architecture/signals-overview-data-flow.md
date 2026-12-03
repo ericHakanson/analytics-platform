@@ -190,12 +190,14 @@ Exactly five tables, all in schema `public` of database `real_estate`:
 | `property_renovation_scores` | glance, funnel | properties scored / candidates (`model_version = 'v2'`), funnel stages 3–4 |
 | `target_regions` | county_map | ZIP → county lookup |
 
-This set matches the `recent_sales_reader` grant exactly (see the firebase
-deployment runbook): CI is SELECT-only on these five tables, so **adding a table
-to any file in `sources/google_cloud_postgresql/` fails the nightly build with
-`permission denied` until Eric runs an additive `GRANT SELECT`.** This fired for real on
-2026-12-03 — see §3.5. Never an agent
-(FOR-512).
+These five were the whole `recent_sales_reader` grant until 2026-12-03, when
+`property_source_links` became a sixth for the campaign query (§3.5). The runbook's
+list is the source of truth for that set — **not** `sql/roles/recent_sales_reader.sql`
+in `recently-sold-real-estate`, which still documents a narrower, older state
+(FOR-1782). CI is SELECT-only on it, so **adding a table to any file in
+`sources/google_cloud_postgresql/` fails the nightly build with `permission denied`
+until Eric runs an additive `GRANT SELECT`.** That fired for real on 2026-12-03 —
+see §3.5. Never an agent (FOR-512).
 
 ### 2.2 Metric definitions, as written
 
@@ -301,7 +303,7 @@ account key**:
 | WIF provider | secret `GCP_WORKLOAD_IDENTITY_PROVIDER`, resource name `projects/865507417479/.../github-provider` (as recorded in `docs/runbooks/firebase-deployment.md`) |
 | Service account impersonated | secret `GCP_SERVICE_ACCOUNT` = **`analytics-refresh@fort-island-signals.iam.gserviceaccount.com`** |
 | Cloud SQL instance | repo **variable** `CLOUDSQL_INSTANCE_CONNECTION_NAME` = `recently-sold-real-estate:us-east1:recently-sold-postgres` |
-| DB role used by Evidence | `recent_sales_reader` (SELECT-only on the five tables above); owner role `real_estate_app` deliberately excluded from CI |
+| DB role used by Evidence | `recent_sales_reader` (SELECT-only; the five tables above plus `property_source_links`, granted 2026-12-03 for the campaign query — §3.5); owner role `real_estate_app` deliberately excluded from CI |
 
 Secret values were not read and are not reproduced here. The DB host/user/password
 reach the build as `secrets.EVIDENCE_CONNECTION_OPTIONS_YAML`, written **verbatim**
@@ -374,7 +376,7 @@ Two consequences worth keeping:
 
 This stopped being hypothetical within the hour. `campaign_snapshot_live.sql`, added by `5ddc512`,
 reads **`property_source_links`** — the only reference to that table anywhere on `main`. It is not
-one of the five tables `recent_sales_reader` can read (§2.1). So:
+one of the five tables `recent_sales_reader` could read (§2.1). Left alone, that produces:
 
 ```
 sources:strict → permission denied for table property_source_links
@@ -390,6 +392,14 @@ is the good news: this failure *is* loud, unlike the absent-run case in Finding 
 The other query added by the same commit, `client_pipeline_briefing_live.sql`, is clean — it reads
 `properties`, `property_renovation_scores`, `target_regions` and `town_runs`, all four already read
 nightly. **One table, one query, one grant.**
+
+**Resolved before the run, not by it.** Eric applied the grant the same afternoon as
+`real_estate_app` over the proxy, and confirmed it with
+`has_table_privilege('recent_sales_reader', 'public.property_source_links', 'SELECT')`
+returning `t`; `4e6376c` (#15) corrects the runbook's five-table list to six and records
+that nothing enforces it (FOR-1776). So the chain above stayed a prediction. It stayed one
+because the merge was read against the runbook — not because any check caught it, and not
+because the nightly run reported it.
 
 Two things this illustrates beyond the specific fix:
 
@@ -927,8 +937,8 @@ The Massachusetts rows' `max(created_at)` was **2026-11-16 23:26 UTC**, minutes
 before this query ran. The Mini has been writing to Cloud SQL continuously
 throughout the dashboard's three-month staleness. That independently confirms
 Finding 1 from the data side: the outage was entirely publish-side, and no
-collected data was lost — tonight's run has about three months of accumulated
-Massachusetts data waiting for it.
+collected data was lost — the first run after the unfreeze had about three months of
+accumulated Massachusetts data waiting for it.
 
 #### What can and cannot be scoped by county
 
