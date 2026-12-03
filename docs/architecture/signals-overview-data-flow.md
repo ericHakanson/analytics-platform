@@ -378,6 +378,40 @@ Dependency answer, precisely:
   `model_version=v1`). They are **not** live numbers and must never be presented
   as such. The runbook records this as a known limitation by design: only the
   Cloud SQL-backed Signals Overview family and `built_at` refresh nightly.
+- **How frozen:** the CSVs carry `data_as_of` of **2026-04-13** or **2026-04-14**, and
+  `data/contracts/csv/` has not been touched in git since **`e755f3f` (2026-04-15)**. Any page
+  rendering a `publishing_contracts` source publishes eight-month-old sample numbers with no
+  visual signal that they are samples.
+- **Their shape, which is easy to mis-state:** six of the nine CSVs hold a single row
+  (`campaign_snapshot`, `client_pipeline_briefing`, `market_proof_overview`,
+  `market_sale_activity`, `signals_overview`); the other three are small breakdowns —
+  `signals_overview_county` and `geographic_coverage` 14 rows each,
+  `market_sale_activity_weekly` 12, `market_sale_activity_geography` 6. They are
+  contract-*shape* fixtures: enough rows to exercise a template, never enough to be evidence.
+
+### 4.1 Why no page consumes them any more
+
+The pages these fixtures were built for existed and were deliberately deleted. Commit
+**`10708dd`** (2026-04-15) is the cleanest statement of the sample-data-to-live transition in this
+repo's history, and it says so in its own words:
+
+> - Build pages/signals-overview.md backed by live postgres data
+> - **Remove all prior sample-data proof/briefing/campaign pages**
+> - Redirect root to /signals-overview
+
+It removed ten pages in one commit — all four under `pages/briefings/` and `pages/campaigns/`, and
+all six under `pages/proof/` — in the same change that registered `@evidence-dev/postgres` and added
+`sources/google_cloud_postgresql/`.
+
+The sequence that day is worth keeping, because it reads as a decision rather than a cleanup:
+`e755f3f` at **10:20** expanded the contract schemas and *added* geography breakdown pages;
+`10708dd` at **16:00**, five hours and forty minutes later, deleted every page that fed from them and
+pointed the site at live Postgres instead.
+
+Consequence for anyone restoring those pages: the fixtures they were written against are still in
+the repo and still resolve, so a restored page **will build and will render numbers** — it simply
+renders April's samples. Rebuilding such a page on live warehouse data is a rewrite of its queries,
+not a revert of this commit.
 
 ---
 
@@ -827,6 +861,32 @@ Finding 1 from the data side: the outage was entirely publish-side, and no
 collected data was lost — tonight's run has about three months of accumulated
 Massachusetts data waiting for it.
 
+#### What can and cannot be scoped by county
+
+The four NULL-county rows above are not an anomaly; they are the designed behaviour showing
+through. Read from rsre's own migrations:
+
+| | |
+|---|---|
+| `properties.county` | **The sound path.** Migration `014_add_county_to_properties.sql` adds it as "a nullable enrichment attribute derived from `public.target_regions`", indexed as `idx_properties_state_county (state, county)` explicitly for "dashboard filters and county-level rollups". It is **not** part of the property identity key. |
+| How it gets populated | `scripts/load_target_regions.py` then `scripts/backfill_county.py`. Because it is a backfill rather than a constraint, **coverage is never guaranteed** — exactly like `latitude`/`longitude`. |
+| The join underneath it | `(zip_code, state)` → `target_regions`, carrying `uq_target_regions_zip_state` and its own index. ZIP is the key, **paired with state**. Worth noting that the live `signals_overview_county_map.sql` joins on `p.zip_code = tr.zip_code` alone, dropping the second half of the declared key (§2.2). Harmless while `target_regions` is Massachusetts-only and ZIPs do not in practice straddle states — but it is the declared key half-used, in a table that now holds 12,003 out-of-state rows. |
+| `target_regions.city` | **Not a join key, and the schema says so twice.** Migration 015's header: "city is stored for QA / audit purposes only; it is NOT the join key." The column comment: "city name from CSV (QA reference only)." |
+| `town_runs` | **No county column at all** — 34 columns in migration `018_create_town_runs.sql`, not one of them county. Its geographic grain is `geography`, a town name. |
+
+So the two families of metric are not equally scopable, and the difference is structural:
+
+- **Property-level metrics** (anything counted from `properties`, `sales`,
+  `property_renovation_scores`) can be rolled up by county soundly, subject to the NULL coverage
+  caveat. That caveat is already visible on the live page: as [§2.2](#22-metric-definitions-as-written)
+  records, `signals_overview_county_map.sql` filters to `tr.county is not null and tr.county != ''`,
+  so a property whose ZIP is missing from `target_regions` silently drops out of the map while
+  remaining in the headline counts. Never let the two disagree without saying why.
+- **Run-level metrics** (anything from `town_runs` — pass rates, stage counters, `late_sale_count`)
+  **cannot**, not without mapping town → county through the one column the schema declares unfit for
+  joining. Any county-scoped claim about pipeline health therefore rests on a join the DDL
+  disclaims. State the grain, or don't make the claim.
+
 ---
 
 ## 7. Open items this document could not verify
@@ -904,6 +964,16 @@ runtime at request time, nothing listening.
 
 **The real risk is a build break with no upstream fix**: one day a transitive dependency, a Node
 release or a platform change stops `evidence build` from working, and nobody is shipping a v40 patch.
+
+**And verifying SQL is not verifying a page.** The two halves of this stack fail independently, and
+only one of them can be checked without warehouse credentials. A query can be proved correct against
+a local Postgres loaded with rsre's own migrations — columns, joins, semantics all exercised against
+real DDL — while the page that renders it has never been compiled, because `evidence build` runs
+`evidence sources` against the live warehouse first and nothing short of that exercises the
+component set, the query references or the template syntax. §8.6 is the list of ways that second
+half fails silently, and a frozen toolchain is why nobody upstream will make those failures louder.
+Treat "the SQL is verified" and "the page builds" as two separate claims; do not let the first stand
+in for the second.
 
 Two standing consequences worth writing down rather than rediscovering:
 
