@@ -416,9 +416,11 @@ GRANT SELECT ON public.property_source_links TO signals_dashboard_reader;
 Confirmed from two sides: `information_schema.role_table_grants` lists
 `signals_dashboard_reader` on all six tables, and
 `has_table_privilege('signals_dashboard_reader', 'public.property_source_links', 'SELECT')`
-returns `t`. `recent_sales_reader` keeps the stray grant on that one table — harmless, and
-left in place rather than revoked, since revoking is not an agent's call and it costs
-nothing.
+returns `t`. `recent_sales_reader` was left holding a stray, unused read on that one
+table. No agent revoked it and none should: a `REVOKE` is Eric's call under FOR-512
+regardless of how small its blast radius looks. As of **2026-12-03 18:47 UTC** it was still
+in place, with a revoke prepared for him. Nothing in this document depends on which way
+that went — see §5 for the part that is true either way.
 
 The way the first attempt passed review is the part worth keeping. `has_table_privilege` answers the
 question it is asked, and the question named the principal — so a verification that looked
@@ -868,7 +870,10 @@ visible, debuggable failure, and is worth doing on its own merits.
 **Measured 2026-11-16** with read-only `SELECT`s against `real_estate`
 (`SET default_transaction_read_only = on` plus `BEGIN READ ONLY`, as
 `signals_dashboard_reader` — the dashboard's own read-only role, holding the grants on
-`properties` that `recent_sales_reader` does not; the two sets are disjoint, not nested).
+`properties` that `recent_sales_reader` does not, while `recent_sales_reader` holds
+`recent_sold_v2`, which this role does not. **Neither set is a subset of the other** —
+which is precisely what the word "narrower" got wrong, and what made the wrong role name
+look plausible for as long as it did).
 
 | | rows |
 |---|---|
