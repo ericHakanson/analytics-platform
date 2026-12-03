@@ -72,6 +72,17 @@
  * `recently-sold-real-estate` migrations — is the check that would close that,
  * and it is deliberately not this.
  *
+ * ── A warning for whoever writes the OTHER half ───────────────────────────
+ *
+ * The direction this cannot check — is each declared relation really granted —
+ * needs a credential and therefore a different workflow, not this one. When it
+ * is written, it must NOT filter `pg_class.relkind = 'r'`. A grant can be on a
+ * view, and in this database the relation that distinguishes the two reader
+ * roles (`recent_sold_v2`) is relkind 'v' despite every document in these
+ * repos calling it a table. A check that looked only at ordinary tables would
+ * silently skip exactly that one. Nothing in THIS script is affected: it never
+ * queries Postgres, and a view and a table are both just names to it.
+ *
  * ── How the assertions were shown to fire ─────────────────────────────────
  *
  * A check that passes on a clean tree has proved nothing. On 2026-12-03 this
