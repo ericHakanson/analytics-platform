@@ -192,12 +192,15 @@ Exactly five tables, all in schema `public` of database `real_estate`:
 
 All five are granted to **`signals_dashboard_reader`**, the dashboard's own role from
 FOR-589 — *not* to `recent_sales_reader`, which the runbook names as CI's user and which
-holds SELECT on **none** of them. Read from `pg_class.relacl` on 2026-12-03: the two
-roles' grants do not overlap at all, and `recent_sales_reader` has no role memberships, so
-there is no inheritance path either. `sql/roles/recent_sales_reader.sql` in
-`recently-sold-real-estate` describes `recent_sales_reader` accurately and was never the
-file governing this set; `signals_dashboard_reader` has no definition file anywhere
-(FOR-1782). CI is SELECT-only on these, so **adding a table to any file in
+held SELECT on **none** of them. Read from `pg_class.relacl` and
+`information_schema.role_table_grants` on 2026-12-03: the two roles' grants did not
+overlap at all, and `recent_sales_reader` has no role memberships, so there was no
+inheritance path either. `sql/roles/recent_sales_reader.sql` in `recently-sold-real-estate`
+describes `recent_sales_reader` accurately and was never the file governing this set;
+`signals_dashboard_reader` has no definition file anywhere (FOR-1782).
+
+`property_source_links` became a **sixth** granted table on 2026-12-03, for the campaign
+query (§3.5). CI is SELECT-only on those six, so **adding a table to any file in
 `sources/google_cloud_postgresql/` fails the nightly build with `permission denied` until
 Eric runs an additive `GRANT SELECT`.** That fired for real on 2026-12-03 — see §3.5.
 Never an agent (FOR-512).
@@ -306,7 +309,7 @@ account key**:
 | WIF provider | secret `GCP_WORKLOAD_IDENTITY_PROVIDER`, resource name `projects/865507417479/.../github-provider` (as recorded in `docs/runbooks/firebase-deployment.md`) |
 | Service account impersonated | secret `GCP_SERVICE_ACCOUNT` = **`analytics-refresh@fort-island-signals.iam.gserviceaccount.com`** |
 | Cloud SQL instance | repo **variable** `CLOUDSQL_INSTANCE_CONNECTION_NAME` = `recently-sold-real-estate:us-east1:recently-sold-postgres` |
-| DB role used by Evidence | `signals_dashboard_reader` (FOR-589) — SELECT-only on the five tables above, and **not** on `property_source_links` as of 2026-12-03 (§3.5). The runbook names `recent_sales_reader` here and is wrong (FOR-1782). Owner role `real_estate_app` deliberately excluded from CI |
+| DB role used by Evidence | `signals_dashboard_reader` (FOR-589) — SELECT-only on the five tables above plus `property_source_links`, granted 2026-12-03 (§3.5). The runbook named `recent_sales_reader` here and was wrong; #16 corrects it (FOR-1782). Owner role `real_estate_app` deliberately excluded from CI |
 
 Secret values were not read and are not reproduced here. The DB host/user/password
 reach the build as `secrets.EVIDENCE_CONNECTION_OPTIONS_YAML`, written **verbatim**
@@ -396,20 +399,28 @@ The other query added by the same commit, `client_pipeline_briefing_live.sql`, i
 `properties`, `property_renovation_scores`, `target_regions` and `town_runs`, all four already read
 nightly. **One table, one query, one grant.**
 
-**Still open — the first fix was applied to the wrong role.** A grant went in the same
-afternoon and was confirmed with
+**Resolved — but only on the second attempt, and the first one is the lesson.** A grant
+went in the same afternoon and was confirmed with
 `has_table_privilege('recent_sales_reader', 'public.property_source_links', 'SELECT')`
-returning `t`, and `4e6376c` (#15) wrote a six-table list into the runbook on that basis.
-Both steps took the runbook at its word that CI connects as `recent_sales_reader`. It does
-not (§2.1), so the privilege landed on a role the nightly job never opens a connection
-with, and `signals_dashboard_reader` still cannot read the table. The chain above is live.
-The outstanding grant, Eric's to run as `real_estate_app`:
+returning `t`, the tracking issue was closed, and `4e6376c` (#15) wrote a six-table list
+into the runbook on that basis. All three steps took the runbook at its word that CI
+connects as `recent_sales_reader`. It does not (§2.1), so the privilege landed on a role
+the nightly job never opens a connection with and the build was still going to fail.
+
+Eric then ran it against the right role:
 
 ```sql
 GRANT SELECT ON public.property_source_links TO signals_dashboard_reader;
 ```
 
-The way this passed review is the part worth keeping. `has_table_privilege` answers the
+Confirmed from two sides: `information_schema.role_table_grants` lists
+`signals_dashboard_reader` on all six tables, and
+`has_table_privilege('signals_dashboard_reader', 'public.property_source_links', 'SELECT')`
+returns `t`. `recent_sales_reader` keeps the stray grant on that one table — harmless, and
+left in place rather than revoked, since revoking is not an agent's call and it costs
+nothing.
+
+The way the first attempt passed review is the part worth keeping. `has_table_privilege` answers the
 question it is asked, and the question named the principal — so a verification that looked
 exactly like proof returned `t` while testing a role nothing uses. One unchecked sentence
 about CI's identity propagated into this document, the runbook, and two issues, and the
