@@ -1,0 +1,45 @@
+---
+title: Weekly Pipeline Briefing — Essex and Middlesex Counties
+---
+
+```sql briefing
+select * from google_cloud_postgresql.client_pipeline_briefing_live
+```
+
+**Window:** {briefing[0].cycle_start} – {briefing[0].cycle_end} · **Data as of:** {briefing[0].data_as_of} ET
+
+Contract `client_pipeline_briefing` `v1`, read live from the warehouse. Audience: active clients and operators only — this page is not for public distribution, website publication, or outbound or social channels.
+
+## Pipeline health
+
+<BigValue data={briefing} value="town_runs_pass_rate" title="Town-Run Pass Rate" fmt="pct1" />
+
+<BigValue data={briefing} value="town_runs_total" title="Town Runs (7 Days)" fmt="num0" />
+
+<BigValue data={briefing} value="enrichment_completion_rate" title="Enrichment Completion" fmt="pct1" />
+
+## Commercial signal
+
+<BigValue data={briefing} value="new_sale_events" title="New Sale Events" fmt="num0" />
+
+<BigValue data={briefing} value="late_sale_events" title="Late Sale Events" fmt="num0" />
+
+<BigValue data={briefing} value="high_band_candidate_count" title="High-Band Candidates" fmt="num0" />
+
+## This cycle
+
+{briefing[0].operational_note}
+
+## Why these three numbers
+
+- **Town-run pass rate** is pipeline health across every scheduled shard. A high rate means event data arrived cleanly and enrichment had a full working set. A run that ended `partial`, `failed` or `resumable` counts against it — a partial run is not a pass.
+- **New and late sale events** are the commercial signal volume actually ingested this cycle. These drive candidate scoring; they are not raw listing counts.
+- **High-band candidate count** turns pipeline activity into a decision-ready output: properties scored `High` on the v2 model's 0–100 scale, meaning 70 or above.
+
+## What these figures do not say
+
+- Enrichment completion is `enrichment_succeeded / enrichment_attempted` — completion of work that started, not coverage of total market inventory.
+- Run-level figures are scoped to these counties through `target_regions.city`, the only town-to-county mapping the warehouse has; its own schema comment calls that column "QA reference only". The property-level figure (high-band candidates) does not depend on it — `properties.county` is authoritative.
+- A blank window or a zero town-run count means no runs were recorded, not that the pipeline was quiet. The note above says which.
+
+[Book a review call](mailto:eric@fortisland.me)

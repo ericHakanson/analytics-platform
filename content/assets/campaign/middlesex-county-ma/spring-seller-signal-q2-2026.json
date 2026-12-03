@@ -14,9 +14,9 @@
     "state_code": "MA"
   },
   "date_range": {
-    "label": "Q2 2026 campaign window",
-    "start_date": "2026-04-01",
-    "end_date": "2026-06-30"
+    "label": "Rolling 30-day campaign window",
+    "start_date": "2026-11-03",
+    "end_date": "2026-12-03"
   },
   "refresh_cadence": "campaign_bound",
   "primary_message": "Recent sale and enrichment activity in Middlesex County supports a targeted spring outreach story for home-services operators.",
@@ -50,9 +50,9 @@
     "role": "marketing"
   },
   "freshness": {
-    "last_updated_at": "2026-04-13T20:45:00Z",
-    "data_as_of": "2026-04-13",
-    "refresh_notes": "Refresh at least weekly during the campaign window.",
+    "last_updated_at": "2026-12-03T00:00:00Z",
+    "data_as_of": "2026-12-03",
+    "refresh_notes": "Rendered live from google_cloud_postgresql.campaign_snapshot_live on each build. NOTE: this asset's slug and route still say q2-2026, from when it was a fixed-quarter snapshot; renaming the route is a separate change.",
     "source_systems": [
       "zillow",
       "redfin",

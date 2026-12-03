@@ -14,9 +14,9 @@
     "state_code": "MA"
   },
   "date_range": {
-    "label": "Weekly operations snapshot",
-    "start_date": "2026-04-07",
-    "end_date": "2026-04-13"
+    "label": "Rolling 7-day operations window",
+    "start_date": "2026-11-27",
+    "end_date": "2026-12-03"
   },
   "refresh_cadence": "weekly",
   "primary_message": "The weekly pipeline briefing summarizes event flow, enrichment health, and scored-candidate output across the active coverage footprint.",
@@ -48,9 +48,9 @@
     "role": "client_success"
   },
   "freshness": {
-    "last_updated_at": "2026-04-13T20:45:00Z",
-    "data_as_of": "2026-04-13",
-    "refresh_notes": "Refresh after all eight scheduled shards complete or a partial-cycle exception is documented.",
+    "last_updated_at": "2026-12-03T00:00:00Z",
+    "data_as_of": "2026-12-03",
+    "refresh_notes": "Rendered live from google_cloud_postgresql.client_pipeline_briefing_live on each build; the page shows the warehouse's own cycle_start / cycle_end and a server-formatted data_as_of. The dates in this file record the window the asset was authored against, which the schema requires as literals.",
     "source_systems": [
       "zillow",
       "internal_curated"
