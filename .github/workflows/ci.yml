@@ -43,6 +43,22 @@ jobs:
       - name: Validate daily-refresh fail-fast invariants
         run: npm run validate:refresh
 
+      # FOR-1776: the page gate that needs no warehouse. Runs AFTER `npm ci`
+      # on purpose — half of it compares each page's components against what
+      # the installed core-components actually exports, and it refuses to
+      # validate against an absent or partial surface rather than passing.
+      #
+      # The other half is the one that matters most: every table a source in
+      # sources/google_cloud_postgresql/ reads must appear on the declared
+      # grant list (contracts/warehouse/granted-tables.txt). That is the check
+      # FOR-1781 was missing — `campaign_snapshot_live.sql` merged reading
+      # `property_source_links`, which the role did not hold, and would have
+      # aborted the whole nightly sources -> build -> deploy chain. It compares
+      # two text files in this repo; it never touches the database, which is
+      # why it is safe on a `pull_request` trigger.
+      - name: Validate pages, source references and grant surface
+        run: npm run validate:pages
+
       # REAL `evidence sources --strict` regression test for the connection
       # options + statement_timeout mechanism. The static validator above only
       # checks the workflow wiring; this is the guard FOR-591 was MISSING — it

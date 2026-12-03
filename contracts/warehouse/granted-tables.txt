@@ -1,0 +1,76 @@
+# Relations `signals_dashboard_reader` holds SELECT on.
+#
+# "Relations", not "tables": a grant can be on a view, and in this database one
+# is. `recent_sold_v2` — the relation that distinguishes the two reader roles —
+# is relkind 'v', although this repo's runbooks, the architecture document and
+# the role file's own comments have all called it a table. Nothing here depends
+# on the difference, because this file holds names and the check compares names.
+# It is noted so that nobody later concludes a view cannot go on this list.
+#
+# THIS FILE IS A DECLARATION, NOT A MEASUREMENT. It is the list a human read out
+# of the database on the date below and wrote down. `scripts/validate-page-sources.mjs`
+# compares it against the tables that `sources/google_cloud_postgresql/*.sql`
+# actually name, and fails the pull request when a query reads something that is
+# not on it. That comparison is between two files in this repo. It does not ask
+# Postgres anything, needs no credentials, and therefore CANNOT detect the
+# opposite error: a table listed here that the role does not really hold. If a
+# line here is wrong, the check passes and the nightly deploy fails exactly as
+# it would have without the check.
+#
+# So: add a line here only after the GRANT has been applied and verified, and
+# record the verification. Never add one to make the check go green.
+#
+# WHO MAY GRANT. Only Eric, by hand, in a real terminal. An agent must not run
+# GRANT, and must not run REVOKE at all — see FOR-512 and DATA_PROTECTION.md.
+# The fix for a failing check is to request the grant, not to edit this file.
+#
+# Keep in step with the "Query-bound read access" paragraph in
+# docs/runbooks/firebase-deployment.md, which carries the evidence and the
+# history. If the two disagree, neither is trustworthy until someone re-reads
+# the database.
+#
+# ── Provenance ──────────────────────────────────────────────────────────────
+#
+# Read 2026-12-03 from `information_schema.role_table_grants` by Eric, over the
+# six relations below. `signals_dashboard_reader` holds SELECT on all six;
+# `recent_sales_reader` — which this repo named for months, wrongly — holds
+# nothing on the first five. The sixth was granted that same day for
+# campaign_snapshot_live.sql and confirmed with has_table_privilege() = t.
+#
+# ENUMERATED, not merely unfalsified. That first reading covered these six and
+# only these six, so it could not have revealed a seventh grant: it is the same
+# sample-shaped claim as the runbook's old "SELECT-only on exactly the five
+# tables", which is the sentence that misled everyone for a day. A peer session
+# closed that gap at 2026-12-03 18:52 UTC by reading all 39 relations in schema
+# `public` rather than the six, and found:
+#
+#     signals_dashboard_reader -> exactly the six below, and nothing else
+#     recent_sales_reader      -> property_source_links, recent_sold_v2, and
+#                                 nothing else
+#
+# The other 32 relations are false for both roles. So "exactly six" is now a
+# count over the whole schema. That reading was taken by the peer session, not
+# by this one — recorded as theirs, with the time, so a later reader knows whose
+# it was and can repeat it rather than inherit it.
+#
+# The role name itself is established from the ACL, not from CI's config: the
+# username inside EVIDENCE_CONNECTION_OPTIONS_YAML has never been read. See
+# firebase-deployment.md § "How the role name was established".
+#
+# WHAT THIS MEANS FOR A LATER READER. Because of that enumeration, the list
+# below is not merely undisputed — it was correct at 2026-12-03 18:52 UTC, for
+# a reason the CI check itself can never supply. So the live exposure is not
+# "an error might be sitting in this file"; it is DRIFT SINCE THAT TIMESTAMP:
+# a REVOKE, a role change, a new instance, or an optimistic edit made to turn
+# a red check green. That is the thing to re-check, and the enumeration query
+# is the way to re-check it — not a has_table_privilege() spot check over the
+# six, which is the sample shape that started all of this.
+#
+# Unqualified names mean schema `public`.
+
+properties
+town_runs
+property_detail_snapshots
+property_renovation_scores
+target_regions
+property_source_links

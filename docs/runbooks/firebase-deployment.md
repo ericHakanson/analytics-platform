@@ -118,6 +118,18 @@ alone; that is the mistake it exists to record.
 
 **⚠️ Query-bound read access:** CI connects as `signals_dashboard_reader`, which is **SELECT-only on exactly the six tables** today's sources query (`properties`, `town_runs`, `property_detail_snapshots`, `property_renovation_scores`, `target_regions`, `property_source_links`). If a new table is added to `sources/google_cloud_postgresql/*.sql`, the nightly build will fail loudly with *permission denied* — that is expected, and the fix is a one-line **additive** `GRANT SELECT` run by Eric (never by an agent; see FOR-512 / `DATA_PROTECTION.md`). The owner role `real_estate_app` is deliberately excluded from CI.
 
+**This list is now checked on every pull request.** The same six tables are
+declared in [`contracts/warehouse/granted-tables.txt`](../../contracts/warehouse/granted-tables.txt),
+and `scripts/validate-page-sources.mjs` (CI job `validate-refresh`, step
+"Validate pages, source references and grant surface") fails the PR when a
+source query names a table that is not on it. That turns the *permission
+denied* above from a nightly-deploy failure into a review failure — which is
+what FOR-1781 cost a day's refresh to learn. The check compares two files in
+this repo and asks Postgres nothing, so it cannot catch the opposite error: a
+table declared as granted that the role does not hold still passes CI and still
+breaks the nightly run. Keep the two lists in step by hand; if they disagree,
+neither is trustworthy until someone re-reads the database.
+
 `property_source_links` was the sixth, added 2026-12-03 for
 `campaign_snapshot_live.sql` (the Zillow/Redfin coverage split on
 `/campaigns/middlesex-county-ma/spring-seller-signal-q2-2026`), and confirmed
@@ -131,8 +143,10 @@ An earlier version of this paragraph said CI connects as `recent_sales_reader`.
 It does not, and that error cost a day's dashboard refresh being nearly missed:
 the 2026-12-03 grant was applied to `recent_sales_reader` on this paragraph's
 authority, verified against that role, reported as fixed, and would still have
-failed the nightly run. Two roles, disjoint grants, one wrong name in a document
-that called itself the source of truth.
+failed the nightly run. Two roles, neither one's grants a subset of the other's, and
+one wrong name in a document that called itself the source of truth. (An
+earlier version of this sentence said "disjoint grants". The table below
+disproves it: both roles hold `property_source_links`.)
 
 `information_schema.role_table_grants` over the six tables, read 2026-12-03:
 
