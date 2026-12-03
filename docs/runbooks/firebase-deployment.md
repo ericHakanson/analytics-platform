@@ -81,33 +81,65 @@ Manual dispatches bypass the guard and always deploy. They do **not** suppress t
 
 | Kind | Name | Holds |
 |---|---|---|
-| Secret | `EVIDENCE_CONNECTION_OPTIONS_YAML` | proxy connection file: host `127.0.0.1` (b64), db `real_estate` (b64), user `recent_sales_reader` (b64), password (b64), `ssl: false` |
+| Secret | `EVIDENCE_CONNECTION_OPTIONS_YAML` | proxy connection file: host `127.0.0.1` (b64), db `real_estate` (b64), user (b64 — `signals_dashboard_reader`, see below), password (b64), `ssl: false` |
 | Secret | `GCP_WORKLOAD_IDENTITY_PROVIDER` | WIF provider resource name (`projects/865507417479/.../github-provider`) |
 | Secret | `GCP_SERVICE_ACCOUNT` | `analytics-refresh@fort-island-signals.iam.gserviceaccount.com` |
 | Secret | `LINEAR_API_KEY` | Linear personal API key for failure-issue creation |
 | Variable | `CLOUDSQL_INSTANCE_CONNECTION_NAME` | `recently-sold-real-estate:us-east1:recently-sold-postgres` |
 | Variable | `VITE_HUBSPOT_FORM_BASE_URL` | CTA base URL (validator-gated env var; currently the repo placeholder) |
 
-**⚠️ Password rotation coupling:** the CI DB password lives in **two places** — Secret Manager (`recent-sales-reader-db-password` in project `recently-sold-real-estate`, the source of truth, also used by other services) and base64-inside `EVIDENCE_CONNECTION_OPTIONS_YAML`. **If the password rotates in Secret Manager, the GitHub secret must be rebuilt too** or the nightly build fails at the proxy step.
+**⚠️ Password rotation coupling:** the CI DB password lives in **two places** — Secret Manager (`recent-sales-reader-db-password` in project `recently-sold-real-estate`, the source of truth, also used by other services) and base64-inside `EVIDENCE_CONNECTION_OPTIONS_YAML`. **Unverified:** that Secret Manager entry is named for `recent_sales_reader`, but CI authenticates as `signals_dashboard_reader` (below), so either the entry is misnamed or it is not the password CI uses. Check before relying on it for a rotation. **If the password rotates in Secret Manager, the GitHub secret must be rebuilt too** or the nightly build fails at the proxy step.
 
-**⚠️ Query-bound read access:** CI connects as `recent_sales_reader`, which is **SELECT-only on exactly the six tables** today's sources query (`properties`, `town_runs`, `property_detail_snapshots`, `property_renovation_scores`, `target_regions`, `property_source_links`). If a new table is added to `sources/google_cloud_postgresql/*.sql`, the nightly build will fail loudly with *permission denied* — that is expected, and the fix is a one-line **additive** `GRANT SELECT` run by Eric (never by an agent; see FOR-512 / `DATA_PROTECTION.md`). The owner role `real_estate_app` is deliberately excluded from CI.
+**⚠️ Query-bound read access:** CI connects as `signals_dashboard_reader`, which is **SELECT-only on exactly the six tables** today's sources query (`properties`, `town_runs`, `property_detail_snapshots`, `property_renovation_scores`, `target_regions`, `property_source_links`). If a new table is added to `sources/google_cloud_postgresql/*.sql`, the nightly build will fail loudly with *permission denied* — that is expected, and the fix is a one-line **additive** `GRANT SELECT` run by Eric (never by an agent; see FOR-512 / `DATA_PROTECTION.md`). The owner role `real_estate_app` is deliberately excluded from CI.
 
 `property_source_links` was the sixth, added 2026-12-03 for
 `campaign_snapshot_live.sql` (the Zillow/Redfin coverage split on
-`/campaigns/middlesex-county-ma/spring-seller-signal-q2-2026`). It is the one
-case so far where the failure this paragraph predicts was caught *before* the
-nightly run rather than by it — see FOR-1781. The grant was applied as
-`real_estate_app` over the proxy and confirmed with
-`has_table_privilege('recent_sales_reader', 'public.property_source_links', 'SELECT')`.
+`/campaigns/middlesex-county-ma/spring-seller-signal-q2-2026`), and confirmed
+with
+`has_table_privilege('signals_dashboard_reader', 'public.property_source_links', 'SELECT')`
+returning `t`. See FOR-1781.
 
-Two things that list is **not**:
+### How the role name was established, and what is still unverified
+
+An earlier version of this paragraph said CI connects as `recent_sales_reader`.
+It does not, and that error cost a day's dashboard refresh being nearly missed:
+the 2026-12-03 grant was applied to `recent_sales_reader` on this paragraph's
+authority, verified against that role, reported as fixed, and would still have
+failed the nightly run. Two roles, disjoint grants, one wrong name in a document
+that called itself the source of truth.
+
+`information_schema.role_table_grants` over the six tables, read 2026-12-03:
+
+| tables | holds SELECT |
+|---|---|
+| `properties`, `town_runs`, `property_detail_snapshots`, `property_renovation_scores`, `target_regions` | `signals_dashboard_reader` (plus `real_estate_app`, `real_estate_agent`) |
+| `property_source_links` | `signals_dashboard_reader`, `recent_sales_reader` (stray — see below) |
+
+`recent_sales_reader` holds **nothing** on the first five. Scheduled runs have
+read all five successfully for months (most recently `2026-12-03T05:08:38Z`), and
+that role has no role memberships to inherit through, so CI cannot be connecting
+as it. `signals_dashboard_reader` holds exactly the set the sources query.
+
+**Still unverified, deliberately:** nobody has read the username out of
+`EVIDENCE_CONNECTION_OPTIONS_YAML`. It is base64 inside a GitHub secret, which is
+write-only, and the workflow writes the connection file without echoing it. The
+identification above is inference from grants plus successful runs — strong, but
+not a direct read. Do not treat it as one. A direct check would need the secret
+rebuilt or `pg_stat_activity` sampled during a run.
+
+The stray grant: `recent_sales_reader` now holds SELECT on
+`property_source_links` and nothing uses it. Revoking it is a privilege removal
+and belongs to Eric; it is harmless left in place.
+
+Two things this list is **not**:
 
 * It is not derived from `sql/roles/recent_sales_reader.sql` in
-  `recently-sold-real-estate`, and that file is not a substitute for it. That
-  file grants only `SELECT ON public.recent_sold_v2`, and its own comments still
-  assert that `property_renovation_scores` is denied — a table this dashboard
-  reads every night. Live grants have been widened additively outside it. **This
-  paragraph is the source of truth for CI's read surface; that file is not.**
+  `recently-sold-real-estate` — and an earlier version of this bullet wrongly
+  called that file stale and misleading. **That file is accurate.** It grants
+  `recent_sold_v2` and states that `property_renovation_scores` is denied to
+  `recent_sales_reader`, and both are true. The error was reading a file about
+  one role as a description of another. `signals_dashboard_reader` has no
+  definition file in any repository, which is the real gap (FOR-1782).
 * It is not enforced. Nothing compares it to what `sources/*.sql` actually
   reads, so it goes stale the moment someone forgets to edit it. FOR-1776
   proposes a parse-only CI check that would assert the two agree.
@@ -174,6 +206,6 @@ With the dark/light switching version:
 | iframe blocked on Squarespace | `X-Frame-Options` or CSP header set | Check `firebase.json` headers; ensure no `X-Frame-Options` for the embedded path |
 | Nightly run skipped (`refresh` job "skipped") on BOTH runs | Should no longer happen (dedup guard, 2026-06-10 incident was the old exact-hour guard) | Check guard step logs; a `workflow_dispatch` deploys immediately |
 | CI sources step: `ECONNRESET` + proxy log shows 403 `Cloud SQL Admin API ... disabled` | SQL Admin calls attributed to wrong quota project | Proxy must keep `--quota-project recently-sold-real-estate`; SA needs `serviceusage.serviceUsageConsumer` there |
-| CI sources step: `permission denied for table <x>` | New table added to sources; `recent_sales_reader` lacks SELECT on it | Eric runs an additive `GRANT SELECT ON public.<x> TO recent_sales_reader` (never an agent — FOR-512) |
+| CI sources step: `permission denied for table <x>` | New table added to sources; `signals_dashboard_reader` lacks SELECT on it | Eric runs an additive `GRANT SELECT ON public.<x> TO signals_dashboard_reader` (never an agent — FOR-512). Granting `recent_sales_reader` instead does nothing for CI — check the role name against the table above |
 | CI build fails at proxy after a DB password rotation | `EVIDENCE_CONNECTION_OPTIONS_YAML` still holds the old password | Rebuild the secret from Secret Manager `recent-sales-reader-db-password` (see rotation coupling above) |
 | "Create Linear issue on failure" step itself fails | `LINEAR_API_KEY` invalid/revoked | Mint a new Linear personal API key; `gh secret set LINEAR_API_KEY` |
