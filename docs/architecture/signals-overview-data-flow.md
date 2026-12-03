@@ -1099,6 +1099,40 @@ half fails silently, and a frozen toolchain is why nobody upstream will make tho
 Treat "the SQL is verified" and "the page builds" as two separate claims; do not let the first stand
 in for the second.
 
+**What a pull request proves, and what it still doesn't.** `scripts/validate-page-sources.mjs`
+(`npm run validate:pages`, wired into `ci.yml` by
+[#20](https://github.com/ericHakanson/analytics-platform/pull/20), FOR-1776) moved three
+assertions onto the PR path, all of them credential-free:
+
+| Checked on a PR | Still unchecked until `evidence build` runs |
+|---|---|
+| Every fenced `sql` block in a page names a source that exists | Columns — a query selecting a column that isn't there |
+| Every component a page uses is exported by the installed `core-components` (121 names, read statically out of `node_modules`) | Props — a component that exists but is passed something it doesn't take, e.g. `lng` where v40 wants `long` (§8.6) |
+| Every table a `postgres`-type source reads appears on `contracts/warehouse/granted-tables.txt` | Formats, template syntax, and whether the SQL is valid SQL at all |
+
+**So option 3 — the nightly run being the first thing that compiles a page — is now the
+deliberate standing position for the compile half, not an undeclared gap.** The PR workflow
+runs `validate:vendor`, `npm ci`, `validate:refresh`, `validate:pages` and
+`test:strict-options`. It does not run `evidence build`, and it cannot: that would need the
+warehouse. A page can satisfy all three assertions above and still fail to compile, and the
+first thing that finds out is an unattended 23:23 EST run.
+
+**The grant assertion is one-directional, and this is the part worth reading twice.** It
+compares two text files in this repo — the tables the source queries name, against the lines
+in `granted-tables.txt`. The validator imports `node:fs/promises` and `node:path` and nothing
+else: no client, no credentials, no network. It therefore catches a query reading a table the
+list doesn't declare (which is exactly FOR-1781), and **cannot** catch the opposite — a line
+on that list the role does not actually hold. A wrong line passes CI silently and breaks the
+nightly `sources --strict` run precisely as it would have with no check at all.
+
+What makes that tolerable today rather than merely hoped for: the six declared lines were
+**enumerated, not sampled** — all 39 relations in `public` read at
+**2026-12-03 18:52 UTC**, and `signals_dashboard_reader` holds SELECT on exactly those six
+and nothing else (appendix). The exposure is therefore *drift after that timestamp* — a
+`REVOKE`, a role change, or an optimistic edit to the file — not an error sitting in it now.
+Re-read the database before trusting the list again; do not add a line to make a red check
+go green.
+
 Two standing consequences worth writing down rather than rediscovering:
 
 1. This repo can never pass a clean `npm audit` again. If a client, partner or contract asks for a
