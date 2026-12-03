@@ -18,6 +18,7 @@
     "validate:metadata": "node scripts/validate-asset-metadata.mjs",
     "validate:contracts": "node scripts/validate-publishing-contracts.mjs",
     "validate:refresh": "node scripts/validate-refresh-failfast.mjs",
+    "validate:vendor": "node scripts/validate-vendored-evidence.mjs",
     "test:strict-options": "node scripts/test-strict-sources-options.mjs"
   },
   "engines": {
