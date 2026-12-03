@@ -1,0 +1,44 @@
+# Tables `signals_dashboard_reader` holds SELECT on.
+#
+# THIS FILE IS A DECLARATION, NOT A MEASUREMENT. It is the list a human read out
+# of the database on the date below and wrote down. `scripts/validate-page-sources.mjs`
+# compares it against the tables that `sources/google_cloud_postgresql/*.sql`
+# actually name, and fails the pull request when a query reads something that is
+# not on it. That comparison is between two files in this repo. It does not ask
+# Postgres anything, needs no credentials, and therefore CANNOT detect the
+# opposite error: a table listed here that the role does not really hold. If a
+# line here is wrong, the check passes and the nightly deploy fails exactly as
+# it would have without the check.
+#
+# So: add a line here only after the GRANT has been applied and verified, and
+# record the verification. Never add one to make the check go green.
+#
+# WHO MAY GRANT. Only Eric, by hand, in a real terminal. An agent must not run
+# GRANT, and must not run REVOKE at all — see FOR-512 and DATA_PROTECTION.md.
+# The fix for a failing check is to request the grant, not to edit this file.
+#
+# Keep in step with the "Query-bound read access" paragraph in
+# docs/runbooks/firebase-deployment.md, which carries the evidence and the
+# history. If the two disagree, neither is trustworthy until someone re-reads
+# the database.
+#
+# ── Provenance ──────────────────────────────────────────────────────────────
+#
+# Read 2026-12-03 from `information_schema.role_table_grants` by Eric, over the
+# six tables below. `signals_dashboard_reader` holds SELECT on all six;
+# `recent_sales_reader` — which this repo named for months, wrongly — holds
+# nothing on the first five. The sixth was granted that same day for
+# campaign_snapshot_live.sql and confirmed with has_table_privilege() = t.
+#
+# The role name itself is established from the ACL, not from CI's config: the
+# username inside EVIDENCE_CONNECTION_OPTIONS_YAML has never been read. See
+# firebase-deployment.md § "How the role name was established".
+#
+# Unqualified names mean schema `public`.
+
+properties
+town_runs
+property_detail_snapshots
+property_renovation_scores
+target_regions
+property_source_links
