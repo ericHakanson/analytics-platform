@@ -67,7 +67,14 @@
  *
  * It is not `evidence build`. It does not check columns, props, formats, SQL
  * validity, or whether a referenced column exists in the source's output. A
- * page can pass all three assertions and still fail to compile. Option 2 in
+ * page can pass all three assertions and still fail to compile.
+ *
+ * ASSERTION 2 CHECKS EXISTENCE, NOT SHAPE, and the difference has a name in
+ * this repo. The installed `PointMap` exports `lat` and `long`; the public
+ * Evidence docs say `lng` (architecture doc §8.6). A page writing `lng=` names
+ * a component that genuinely exists, passes this check, and fails to render.
+ * So "components validated" means the NAME resolves against the installed
+ * package — nothing about the props handed to it. Read it as exactly that. Option 2 in
  * FOR-1776 — `evidence build` against a fixture warehouse seeded from the
  * `recently-sold-real-estate` migrations — is the check that would close that,
  * and it is deliberately not this.

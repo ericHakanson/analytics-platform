@@ -57,6 +57,15 @@
 # username inside EVIDENCE_CONNECTION_OPTIONS_YAML has never been read. See
 # firebase-deployment.md § "How the role name was established".
 #
+# WHAT THIS MEANS FOR A LATER READER. Because of that enumeration, the list
+# below is not merely undisputed — it was correct at 2026-12-03 18:52 UTC, for
+# a reason the CI check itself can never supply. So the live exposure is not
+# "an error might be sitting in this file"; it is DRIFT SINCE THAT TIMESTAMP:
+# a REVOKE, a role change, a new instance, or an optimistic edit made to turn
+# a red check green. That is the thing to re-check, and the enumeration query
+# is the way to re-check it — not a has_table_privilege() spot check over the
+# six, which is the sample shape that started all of this.
+#
 # Unqualified names mean schema `public`.
 
 properties
