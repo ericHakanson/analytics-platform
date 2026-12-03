@@ -36,7 +36,8 @@ These two shares are **overlapping coverage rates**, not a split: a property can
 
 ## What these figures do not say
 
-- Sale events are summed from town-run counters, scoped to Middlesex through `target_regions.city` — the only town-to-county mapping available, and one its own schema comment calls "QA reference only". The property-level figures use `properties.county`, which is authoritative.
+- Sale events are summed from town-run counters, scoped to Middlesex through `target_regions.city` — the only town-to-county mapping available, and one its own schema comment calls "QA reference only".
+- The property-level figures use `properties.county`, which is filled in by a backfill job rather than guaranteed. A property the backfill has not reached is excluded with no indication, which pulls the property count and every coverage share below down together — so the shares stay plausible while resting on fewer properties than Middlesex actually holds. **Read these as a floor, not a total.**
 - Enrichment completion is `enrichment_succeeded / enrichment_attempted`: completion of work that started, not coverage of the market.
 - Coverage share says a property was matched to a platform's listing, not that the platform's data is complete or current for it.
 

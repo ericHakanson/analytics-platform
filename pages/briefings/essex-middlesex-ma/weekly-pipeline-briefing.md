@@ -39,7 +39,8 @@ Contract `client_pipeline_briefing` `v1`, read live from the warehouse. Audience
 ## What these figures do not say
 
 - Enrichment completion is `enrichment_succeeded / enrichment_attempted` — completion of work that started, not coverage of total market inventory.
-- Run-level figures are scoped to these counties through `target_regions.city`, the only town-to-county mapping the warehouse has; its own schema comment calls that column "QA reference only". The property-level figure (high-band candidates) does not depend on it — `properties.county` is authoritative.
+- Run-level figures are scoped to these counties through `target_regions.city`, the only town-to-county mapping the warehouse has; its own schema comment calls that column "QA reference only".
+- The property-level figure (high-band candidates) is scoped by `properties.county` instead, which is a different weakness rather than a stronger one: that column is filled in by a backfill job, so any property the backfill has not reached is left out of the count without appearing anywhere as missing. **Read high-band candidates as a floor, not a total.**
 - A blank window or a zero town-run count means no runs were recorded, not that the pipeline was quiet. The note above says which.
 
 [Book a review call](mailto:eric@fortisland.me)
