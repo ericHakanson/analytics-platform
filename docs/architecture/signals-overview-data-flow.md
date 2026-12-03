@@ -309,7 +309,7 @@ account key**:
 | WIF provider | secret `GCP_WORKLOAD_IDENTITY_PROVIDER`, resource name `projects/865507417479/.../github-provider` (as recorded in `docs/runbooks/firebase-deployment.md`) |
 | Service account impersonated | secret `GCP_SERVICE_ACCOUNT` = **`analytics-refresh@fort-island-signals.iam.gserviceaccount.com`** |
 | Cloud SQL instance | repo **variable** `CLOUDSQL_INSTANCE_CONNECTION_NAME` = `recently-sold-real-estate:us-east1:recently-sold-postgres` |
-| DB role used by Evidence | `signals_dashboard_reader` (FOR-589) — SELECT-only on the five tables above plus `property_source_links`, granted 2026-12-03 (§3.5). The runbook named `recent_sales_reader` here and was wrong until `ed6a432` (#16) (FOR-1782). Owner role `real_estate_app` deliberately excluded from CI |
+| DB role used by Evidence | `signals_dashboard_reader` (FOR-589) — SELECT on exactly six relations: the five tables above plus `property_source_links`, granted 2026-12-03 (§3.5). "Exactly" is **enumerated, not sampled** — all **39** relations in `public` were checked at **2026-12-03 18:52 UTC**, and these six are the entire surface; `recent_sales_reader`'s entire surface is two, `property_source_links` and the `recent_sold_v2` view. The runbook named `recent_sales_reader` here and was wrong until `ed6a432` (#16) (FOR-1782). Owner role `real_estate_app` deliberately excluded from CI |
 
 Secret values were not read and are not reproduced here. The DB host/user/password
 reach the build as `secrets.EVIDENCE_CONNECTION_OPTIONS_YAML`, written **verbatim**
