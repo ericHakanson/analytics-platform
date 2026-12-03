@@ -5,19 +5,27 @@ Read-only documentation of how data reaches
 (custom domain `https://signals.fortisland.me/signals-overview`).
 
 - **Written:** 2026-11-16
+- **Updated:** 2026-12-03 — §8 added (Evidence platform position); §7's open item on
+  Evidence licensing closed; Finding 1 marked resolved.
 - **Method:** every table, query file, workflow, script and identity below was read
   from a file in this repo or in
   `/Users/erichakanson/projects/recently-sold-real-estate` (rsre), or from the
   GitHub API. Anything inferred rather than read is marked
   **[unverified]**.
-- **Scope:** documentation only. No pipeline, workflow, dashboard or database was
-  changed, and no `daily-refresh` / `workflow_dispatch` run was triggered
-  (FOR-512 / `DATA_PROTECTION.md`).
+- **Scope:** documentation only *as originally written*. No pipeline, workflow, dashboard or
+  database was changed on 2026-11-16, and no `daily-refresh` / `workflow_dispatch` run was
+  triggered then (FOR-512 / `DATA_PROTECTION.md`). Later sessions did act on Findings 1–4
+  with explicit approval; each is marked where it was fixed.
 
-> **Headline:** the dashboard is not broken — it is **frozen**. The last
+> **Headline (2026-11-16):** the dashboard is not broken — it is **frozen**. The last
 > successful build was **2026-08-26**, and the `daily-refresh` workflow has been
 > in GitHub state `disabled_inactivity` ever since. See
 > [Finding 1](#finding-1--the-nightly-refresh-is-not-running-root-cause-confirmed).
+>
+> **Status 2026-12-03 — resolved.** `daily-refresh` is `active` again and the last four
+> scheduled runs all succeeded, most recently **2026-12-03T05:08:38Z**. The freeze is
+> history; the diagnosis below is kept because the *failure mode* is not — a scheduled
+> workflow that is disabled rather than failing still raises no alert.
 
 ---
 
@@ -437,6 +445,12 @@ operations DB anywhere in this repo.
 
 ### Finding 1 — the nightly refresh is not running (root cause confirmed)
 
+> **Resolved 2026-12-03.** The workflow was re-enabled with Eric's explicit approval and the
+> schedule has held: `daily-refresh` reports state `active`, and the last four scheduled runs
+> all succeeded (most recent **2026-12-03T05:08:38Z**). Everything below is the original
+> 2026-11-16 diagnosis, kept because the gap it identifies — **no alert can fire for a
+> workflow that never starts** — is still open. See [§7](#7-open-items-this-document-could-not-verify).
+
 | Evidence | Value |
 |---|---|
 | Workflow state (GitHub API) | **`disabled_inactivity`** |
@@ -459,8 +473,8 @@ Consequences:
   the one failure mode FOR-591's hardening does not cover: it made failures loud,
   not absences.
 - Re-enabling is a UI/API action in the repo's Actions tab (or any push to
-  `main`). **Not done here** — out of scope for a read-only task, and it would
-  immediately trigger a deploy.
+  `main`). **Not done in the 2026-11-16 session** — out of scope for a read-only task, and
+  it would immediately trigger a deploy. It was done later, on request; see the note above.
 
 Worth noting for whatever replaces this: the freeze is a property of *GitHub cron*
 plus *repo inactivity*, not of Evidence or Firebase. A refresh driven from the
@@ -824,7 +838,144 @@ Massachusetts data waiting for it.
 | Whether FOR-786 (town default) or FOR-793 (pre-write gate) was the proximate stop on 2026-08-02 | Needs the Mini's `.env` and deploy history; not readable from this machine | Compare the Mini's deployed `SOLD_DISCOVERY_MODE` and deploy timestamps against the two commit dates (Finding 5) |
 | Current shard coverage (88 municipalities, Essex + Middlesex) | Stated by the briefing as of 2026-04-13 | `scripts/ema_shards.py` on the Mini + recent `town_runs.geography` distinct values |
 | Whether the Aug-20 → Aug-26 window already shows the FOR-1014 `LATE_SALE` lift | Same DB access gap | `town_runs.late_sale_count` by `cycle_date` across August |
-| Evidence.dev licensing/pricing position | Out of scope for this doc | Separate evaluation |
+| ~~Evidence.dev licensing/pricing position~~ | **Closed 2026-12-03** | Answered in [§8](#8-platform-position--the-evidence-framework-underneath) and in `evidence-platform-reassessment.md`: v40 is MIT and unpublished since 2026-02-06; Studio Team is $2,500/mo; Core is declined, not deferred |
+
+---
+
+## 8. Platform position — the Evidence framework underneath
+
+Added 2026-12-03. The full workup, covering all four places Evidence touches the business, is
+[`evidence-platform-reassessment.md`](../../evidence-platform-reassessment.md). This section records
+only what bears on `/signals-overview`.
+
+> **A word about "frozen."** The headline at the top of this document uses it for the dashboard's
+> **data**, which was stale and is now refreshing again. This section uses it for the **framework**,
+> which is no longer published upstream. Two unrelated problems: the first is fixed, the second is
+> permanent and accepted.
+
+### 8.1 The position, in one line
+
+This dashboard is built on Evidence **v40** (`@evidence-dev/evidence@40.1.8`), which is no longer
+published upstream and never will be again. **Staying on it is a decision, not a deferral** — there
+is no migration pending and none is planned.
+
+### 8.2 What changed upstream
+
+| Fact | Verified against |
+|---|---|
+| The **entire `@evidence-dev` npm scope** — framework, SDK, every datasource plugin, `universal-sql` — last published **2026-02-06** | registry.npmjs.org |
+| `@evidence-dev/evidence@40.1.8`, still MIT-licensed | same |
+| **Evidence Core** announced **2026-08-26** as the open-source framework behind Evidence Studio; v40 is now described upstream as "our previous open-source project" | evidence.dev/blog/evidence-core |
+| The GitHub repo is active — pushed 2026-12-02, Core at tag `v2.2.1` — but what it ships is Core, not v40 | GitHub API |
+| **Core queries the warehouse live**, self-hosts as a **Docker container**, and has **no static build command** (`serve`, not `build`) | docs.evidence.dev/self-host, /cli/commands |
+| **Self-hosted Core forces HTTP Basic Auth** — the server refuses to start on a non-localhost `--host` without credentials, and the documented bypass is for private networks (VPN, Tailscale, internal VPC) | docs.evidence.dev/cli/commands |
+| Self-hosted Core has no access controls, no row-level security, no embedded analytics | Evidence's own Self-Host vs Studio table |
+| Studio Team is **$2,500/month** flat; row-level rules and embedding are Enterprise, custom-priced | evidence.dev/pricing |
+
+### 8.3 Why Core is not this dashboard's upgrade path
+
+Everything in [§3](#3-refresh-mechanics) depends on the build producing a **static artifact**:
+`npm ci` → `evidence build` → `firebase deploy`, leaving HTML and parquet on a CDN. The only
+database credential involved lives in a GitHub secret and is used for the length of one nightly run.
+Nothing holds a credential at rest and there is no server to attack.
+
+Core replaces that with a long-running container holding a live warehouse credential, and then
+requires Basic Auth in front of it — which a public, no-login dashboard cannot have. For this
+workload Core is not a newer version of what runs here. It is a different architecture that costs
+the hosting model and the security posture and returns nothing this page needs.
+
+**Declined deliberately.** Not deferred.
+
+### 8.4 What the freeze actually risks
+
+Measured on this repo, 2026-12-03:
+
+```
+npm audit            → 58 advisories: 11 critical, 21 high, 25 moderate, 1 low
+npm audit --omit=dev → identical
+```
+
+Four `@evidence-dev` packages report **no fix available**, because no newer version exists.
+
+**This is not a breach risk.** The root CVEs are Storybook and Vitest dev-server issues plus a long
+tail of transitive DoS/ReDoS in `brace-expansion`, `minimatch`, `js-yaml`, `lodash`, `nanoid`,
+`devalue` and `browserslist`. What gets deployed is static HTML and parquet — no server, no Node
+runtime at request time, nothing listening.
+
+**The real risk is a build break with no upstream fix**: one day a transitive dependency, a Node
+release or a platform change stops `evidence build` from working, and nobody is shipping a v40 patch.
+
+Two standing consequences worth writing down rather than rediscovering:
+
+1. This repo can never pass a clean `npm audit` again. If a client, partner or contract asks for a
+   dependency-scan report, that is a conversation, not a green tick.
+2. Never run Storybook or Vitest in CI or on a public host — most of the criticals are theirs, and
+   nothing here needs them at build time.
+
+### 8.5 The pinning now in place
+
+All on `main` as of 2026-12-03:
+
+| Guard | Where |
+|---|---|
+| Lockfile tracked in git | `package-lock.json` (424 KB) |
+| CI installs from the lockfile, never a fresh resolve | `.github/workflows/daily-refresh.yml:96` — `npm ci` |
+| Node pinned in CI | `setup-node@v4`, `node-version: '20'` |
+| Node pinned locally, so local builds match CI | `.nvmrc` → `20` |
+| The 13 irreplaceable tarballs held in-repo | `vendor/evidence-dev/` (8.2 MB), each verified against its lockfile `integrity` hash |
+| The kit cannot silently rot | `scripts/validate-vendored-evidence.mjs`, run by `.github/workflows/ci.yml:38` **before** `npm ci` |
+| Restore procedure, cwd-independent | `scripts/restore-vendored-evidence.sh` — `--seed-only` rehearses it without touching `node_modules` |
+
+Only those 13 `@evidence-dev` packages are vendored, deliberately: they are the ones for which no
+newer version will ever exist and the publisher has moved on. The other ~900 packages in the tree
+are ordinary maintained libraries, and vendoring them all would put 719 MB in git for a much smaller
+risk reduction.
+
+**Tested, not assumed.** Seeding a fresh, empty npm cache with only the 13 tarballs put all 13
+lockfile integrity hashes in place, and `npm ci` against that cache then completed in 7 seconds —
+exit 0, 865 packages, with `evidence@40.1.8`, `core-components@5.4.2`, `sdk@4.0.2`,
+`tailwind@3.1.4` and `universal-sql@3.0.1` all installed at their pinned versions.
+
+**Local/CI drift was worse than assumed.** The machine this was written on runs **Node v25.6.0**;
+CI pins **Node 20**. A toolchain last published in February 2026 was never tested against Node 25,
+so a local build succeeding or failing told you nothing about CI, and vice versa. That is what
+`.nvmrc` closes. Note that `scripts/restore-vendored-evidence.sh` refuses to run `npm ci` on the
+wrong Node major for exactly this reason — `npm ci` deletes `node_modules` before rebuilding.
+
+### 8.6 The documentation trap — read this before editing `pages/signals-overview.md`
+
+`docs.evidence.dev` now documents **only Core**, and is written Studio-first. There is no longer a
+live documentation site describing the version this repo runs.
+
+Verified today against the installed `@evidence-dev/core-components@5.4.2`:
+
+| | This repo (v40) | Current docs (Core) |
+|---|---|---|
+| Map syntax | Svelte components — `<AreaMap/>`, `<PointMap/>` (`pages/signals-overview.md:59`) | Markdoc — `{% point_layer %}` nested in `{% map %}` |
+| Engine | Leaflet for `PointMap` / `AreaMap` / `BubbleMap`; ECharts with bundled GeoJSON for `USMap` | Mapbox GL / MapLibre |
+| Longitude prop | **`long`** — `PointMap.svelte` exports `lat` and `long` | `lng` |
+
+Anyone, human or agent, who reads the current documentation and writes code for this repo will
+produce something that silently renders nothing. This is the most likely way to break this page.
+
+Two constraints in the same family, both verified on `main` and both easy to get wrong from
+general SvelteKit knowledge:
+
+- **There is no `$lib` alias.** `svelte.config.js` defines exactly one alias — `$content` →
+  `content/`. Components live in `components/layout/` and `components/blocks/`. An import written
+  as `$lib/...` will not resolve.
+- **The components this page is proven to build with** are `BigValue`, `DataTable`, `Column`,
+  `AreaMap` and `FunnelChart`. Anything beyond that set is untested in this project.
+
+### 8.7 The exit trigger
+
+Stay on v40 here. Revisit only if **the build breaks with no upstream fix**. The destination in that
+case is own-stack static generation — **not** Core and not Studio.
+
+The per-client report product has a different and more demanding version of this question
+(per-client isolation, monthly freeze, a build matrix that multiplies the frozen toolchain). That is
+assessed in [`client-report-tech-analysis.md`](../../client-report-tech-analysis.md) and
+[`evidence-platform-reassessment.md`](../../evidence-platform-reassessment.md), not here.
 
 ---
 
@@ -849,6 +1000,13 @@ Massachusetts data waiting for it.
 | `docs/EVIDENCE_ANALYTICS_BRIEFING.md` | cross-repo map into rsre |
 | `docs/architecture/publishing-contracts.md` | the curated-contract stance |
 | `queries/`, `components/blocks/`, `content/assets/` | scaffolding for the unbuilt contract-backed pages |
+| `.nvmrc` | `20` — pins local Node to match CI (§8.5) |
+| `vendor/evidence-dev/` | the 13 frozen `@evidence-dev` tarballs named by `package-lock.json`, verified against their `integrity` hashes (§8.5) |
+| `scripts/validate-vendored-evidence.mjs` | re-checks the vendored kit against the lockfile; runs in `ci.yml` before `npm ci`, zero npm deps |
+| `scripts/restore-vendored-evidence.sh` | cwd-independent restore from `vendor/`; `--seed-only` rehearses without touching `node_modules` |
+| `.github/workflows/ci.yml` | lint/validate workflow; carries the vendored-tarball guard |
+| `evidence-platform-reassessment.md` | Dec-2026 reassessment of Evidence across all four workloads (source for §8) |
+| `client-report-tech-analysis.md` | per-client monthly report technology assessment (workload 4) |
 
 **Producer repo (`recently-sold-real-estate`, tip `79bd3a7` on `main`)**
 
