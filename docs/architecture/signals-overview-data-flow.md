@@ -451,8 +451,11 @@ Dependency answer, precisely:
 - The fixture values are frozen sample data (e.g. `signals_overview.csv`:
   `sale_events_30d=284`, `high_band_candidate_count=127`, `data_as_of=2026-04-14`,
   `model_version=v1`). They are **not** live numbers and must never be presented
-  as such. The runbook records this as a known limitation by design: only the
-  Cloud SQL-backed Signals Overview family and `built_at` refresh nightly.
+  as such. The runbook used to call this a "known limitation (by design)" — only the Cloud
+  SQL-backed Signals Overview family and `built_at` refreshing nightly. `4e6376c` (#15)
+  deleted that paragraph, and rightly: with no page reading these CSVs, every page that
+  exists *does* refresh nightly, so the limitation had no page left to apply to. It is the
+  fixtures that are frozen, not any published number.
 - **How frozen:** the CSVs carry `data_as_of` of **2026-04-13** or **2026-04-14**, and
   `data/contracts/csv/` has not been touched in git since **`e755f3f` (2026-04-15)**. Any page
   rendering a `publishing_contracts` source publishes eight-month-old sample numbers with no
@@ -1153,7 +1156,7 @@ assessed in [`client-report-tech-analysis.md`](../../client-report-tech-analysis
 | `sources/google_cloud_postgresql/connection.yaml` | 45-byte stub (name + type); credentials live in gitignored `connection.options.yaml` |
 | `sources/google_cloud_postgresql/signals_overview_{glance,state_map,county_map,funnel}.sql` | the four queries behind `/signals-overview` (the directory holds six since `5ddc512`; see §3.5) |
 | `static/geo/us-states.geojson` | state polygons for the nationwide AreaMap; normalised to carry `name`, `state` (USPS) and `fips` |
-| `sources/publishing_contracts/` | in-memory DuckDB over `data/contracts/csv/*.csv` — unused by the live page |
+| `sources/publishing_contracts/` | in-memory DuckDB over `data/contracts/csv/*.csv` — read by no page on `main` (§4.1) |
 | `static/geo/ma-counties.geojson` | county polygons for the AreaMap |
 | `.github/workflows/daily-refresh.yml` | nightly rebuild + deploy (currently `disabled_inactivity`) |
 | `docs/runbooks/firebase-deployment.md` | deploy/CI runbook; secrets & variables table; troubleshooting |
