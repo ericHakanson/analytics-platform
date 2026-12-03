@@ -191,8 +191,8 @@ Exactly five tables, all in schema `public` of database `real_estate`:
 | `target_regions` | county_map | ZIP → county lookup |
 
 All five are granted to **`signals_dashboard_reader`**, the dashboard's own role from
-FOR-589 — *not* to `recent_sales_reader`, which the runbook names as CI's user and which
-held SELECT on **none** of them. Read from `pg_class.relacl` and
+FOR-589 — *not* to `recent_sales_reader`, which the runbook named as CI's user until
+`ed6a432` (#16) and which held SELECT on **none** of them. Read from `pg_class.relacl` and
 `information_schema.role_table_grants` on 2026-12-03: the two roles' grants did not
 overlap at all, and `recent_sales_reader` has no role memberships, so there was no
 inheritance path either. `sql/roles/recent_sales_reader.sql` in `recently-sold-real-estate`
@@ -309,7 +309,7 @@ account key**:
 | WIF provider | secret `GCP_WORKLOAD_IDENTITY_PROVIDER`, resource name `projects/865507417479/.../github-provider` (as recorded in `docs/runbooks/firebase-deployment.md`) |
 | Service account impersonated | secret `GCP_SERVICE_ACCOUNT` = **`analytics-refresh@fort-island-signals.iam.gserviceaccount.com`** |
 | Cloud SQL instance | repo **variable** `CLOUDSQL_INSTANCE_CONNECTION_NAME` = `recently-sold-real-estate:us-east1:recently-sold-postgres` |
-| DB role used by Evidence | `signals_dashboard_reader` (FOR-589) — SELECT-only on the five tables above plus `property_source_links`, granted 2026-12-03 (§3.5). The runbook named `recent_sales_reader` here and was wrong; #16 corrects it (FOR-1782). Owner role `real_estate_app` deliberately excluded from CI |
+| DB role used by Evidence | `signals_dashboard_reader` (FOR-589) — SELECT-only on the five tables above plus `property_source_links`, granted 2026-12-03 (§3.5). The runbook named `recent_sales_reader` here and was wrong until `ed6a432` (#16) (FOR-1782). Owner role `real_estate_app` deliberately excluded from CI |
 
 Secret values were not read and are not reproduced here. The DB host/user/password
 reach the build as `secrets.EVIDENCE_CONNECTION_OPTIONS_YAML`, written **verbatim**
