@@ -113,19 +113,50 @@
 -- unchanged: on data holding a cross-state ZIP, the old join fans out and
 -- double-counts into a county the property cannot be in. This is a latent
 -- correctness fix that currently has nothing to correct, and its value is
--- that the page stays right the first time such a property arrives. Note the
--- condition already half-exists: per this file's note above, the CSV behind
--- target_regions covers two states (289 MA, 111 NH), so the shared-ZIP shape
--- is present on the LOOKUP side today — what is absent is a property sitting
--- at one of those ZIPs. Reverting this on the strength of a zero delta would
--- reintroduce a proven bug.
+-- that the page stays right the first time such a property arrives.
 --
--- One number this run surfaced that is NOT explained here: 1466 of the 1522
--- properties in the window are placed in a county, so 56 are placed by
--- neither version, their (zip_code, state) pair being absent from
--- target_regions. Both versions agree on those 56, so it is not a regression
--- of this change — but nobody has checked whether they are legitimately
--- out-of-scope or a coverage gap.
+-- CORRECTION, same day. The first version of this paragraph went further and
+-- said the fan-out condition "already half-exists", because the CSV behind
+-- target_regions covers two states, so "the shared-ZIP shape is present on
+-- the LOOKUP side today". That was wrong. It misread the note at the top of
+-- this file, which says only that a ZIP *may* legitimately carry two rows and
+-- that the CSV covers two *states* — never that any ZIP appears in both.
+-- Measured 2026-12-04:
+--
+--   * live target_regions, ZIPs carrying more than one state ....... 0 rows
+--   * rsre data/TARGET_REGIONS.csv: 400 rows, 289 MA / 111 NH,
+--     ZIPs carrying more than one state .............................. 0
+--   * properties sitting at such a ZIP ......... 0 in window, 0 all-time
+--   * properties whose state <> upper(trim(state)) 0 in window, 0 ALL-TIME
+--   * properties whose state disagrees with every target_regions row
+--     for their ZIP ................................... 0 in the window
+--
+-- So the precondition is not present in the data at all, on either side.
+-- The honest ground for keeping this fix is narrower than what was claimed:
+-- migration 015's `uq_target_regions_zip_state UNIQUE (zip_code, state)`
+-- PERMITS two rows per ZIP, and the loader already reads a CSV spanning two
+-- states, so one cross-border ZIP added to that CSV creates the shape. This
+-- is prophylaxis against a permitted-but-absent shape, not an imminent one.
+-- Reverting it would still reintroduce a bug the fixture proves is real — but
+-- do not defend it with a claim about today's data, which is the mistake that
+-- was made here.
+--
+-- The 56 unplaced properties, broken down 2026-12-04: 1466 of the 1522 in the
+-- window are placed, and the other 56 sit at eight ZIPs that have no
+-- target_regions row for their (zip_code, state) pair. None of them is the
+-- "row exists but county is empty" case.
+--
+--   02118 MA 24    02446 MA 19    02445 MA 7    02108 MA 2
+--   02129 MA  1    02134 MA  1    02215 MA 1    32145 FL 1
+--
+-- The seven MA ZIPs are Boston proper and Brookline, plausibly outside a
+-- Middlesex/Essex target list rather than a coverage gap — but that is a
+-- scoping judgement nobody has written down, so it stays open.
+--
+-- 32145 is in FLORIDA, and that row was created inside the last 30 days.
+-- FOR-1777 records that out-of-state writes stopped on 2026-08-02. This one
+-- did not. It is noted here only because this query is where it surfaced; it
+-- belongs to FOR-1777, not to this file.
 --
 -- An inner join is now written as an inner join. It was a `left join` whose
 -- `where tr.county is not null` made it inner in a second place, which is how
