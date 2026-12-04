@@ -1,19 +1,44 @@
--- FOR-1775 — how much of each market's scope is INVISIBLE to the pages.
+-- FOR-1775 / FOR-1786 — how much of `properties.county` is UNPOPULATED.
 --
--- Both live pages scope their property-level metrics on `properties.county`:
+-- ── WHAT THIS MEASURES HAS CHANGED MEANING. READ THIS BEFORE QUOTING IT ───
 --
---     client_pipeline_briefing_live.sql   county in ('Essex', 'Middlesex')
---     campaign_snapshot_live.sql          county = 'Middlesex'
+-- Both live pages used to scope their property-level metrics on
+-- `properties.county`, and this query existed to print how much of each market
+-- that predicate was hiding. The pages now resolve county at query time
+-- instead, so NONE of the properties counted here are missing from the figures
+-- printed beside them. They are all included.
 --
--- `properties.county` is a nullable enrichment attribute (rsre migration 014),
--- populated by scripts/backfill_county.py. A property whose county is null
--- fails those predicates and leaves the metric WITHOUT APPEARING ANYWHERE as
--- missing. On the campaign page the numerator and denominator shrink together,
--- so the coverage shares stay plausible while resting on fewer properties than
--- Middlesex actually holds.
+-- What the number means now: `properties.county` is a nullable enrichment
+-- attribute (rsre migration 014) that scripts/backfill_county.py is supposed
+-- to keep populated, and `county_missing` is how many in-scope properties it
+-- has not resolved. That is a DATA-QUALITY reading on one column, not an
+-- undercount of any figure on these pages.
 --
--- This query measures that gap so a page can print it. It does NOT change any
--- published metric, and it is deliberately NOT part of either v1 contract:
+-- ── IT COUNTS NULLS, NOT WRONG VALUES. THE NAME "COVERAGE" IS LITERAL ────
+--
+-- `county_missing` is `p.county is null`. A property whose county column holds
+-- a WRONG value counts toward `county_present`, because the column is in fact
+-- populated. Demonstrated on the FOR-1775 fixture: a property at a Middlesex
+-- ZIP whose county column reads 'Suffolk' is reported as present. So a column
+-- that had been filled entirely with garbage would read 0% missing here.
+--
+-- This is a floor on how bad the column is, never a ceiling. The authoritative
+-- answer already exists and is not this query: `county_enrichment_audit_v1`
+-- (rsre migration 016) classifies each row and has a `county_stale` class for
+-- exactly this case. It needs warehouse access, so it is not what a page can
+-- read -- see FOR-1786, where that view is the instrument of record. Measured
+-- there on 2026-12-03, county_stale was 0 in the high-band population, which
+-- is why this query's null count was a usable proxy that day. Nothing
+-- guarantees it stays 0.
+--
+-- It still matters. Anything else reading properties.county is still exposed,
+-- and FOR-1786 exists because the number was 15,290 across both counties with
+-- the trailing 30 days sitting at 100% unenriched. A page is a reasonable
+-- place to notice that, as long as it does not claim the properties are
+-- missing from its own counts -- which they no longer are.
+--
+-- It does NOT change any published metric, and it is deliberately NOT part of
+-- either v1 contract:
 -- `records.items` in both schemas is `additionalProperties: false`, so adding
 -- these fields to the contract payload would make the pages' own "Contract v1"
 -- claim false. It is a separate source with its own block on the page.
@@ -30,7 +55,12 @@
 -- counties at once. `signals_overview_county_map.sql` does exactly that, and
 -- on a fixture seeded with one shared ZIP it invented a county bucket that
 -- does not exist and double-counted the property. That is a defect in that
--- query rather than here; see FOR-1785. This query joins on the documented key.
+-- query rather than here, and it was fixed in a09b606 (FOR-1785). That work
+-- also turned up something this file got wrong: the STATE side of the key has
+-- to be normalised, because properties.state is not normalised on write while
+-- target_regions.state is uppercased by the loader. This query compared them
+-- raw when it was written and would have dropped any property stored as 'ma'.
+-- Corrected below.
 --
 -- ── What a null county here does NOT mean ──────────────────────────────────
 --
@@ -57,11 +87,11 @@ with briefing_scope as (
     join properties p on p.property_id = r.property_id
     join target_regions tr
       on tr.zip_code = p.zip_code
-     and tr.state = p.state
+     and tr.state    = upper(trim(coalesce(p.state, '')))
     where r.model_version = 'v2'
       and r.renovation_band = 'High'
       and r.computed_at >= now() - interval '7 days'
-      and p.state = 'MA'
+      and tr.state = 'MA'
       and tr.county in ('Essex', 'Middlesex')
 ),
 campaign_scope as (
@@ -74,8 +104,8 @@ campaign_scope as (
     from properties p
     join target_regions tr
       on tr.zip_code = p.zip_code
-     and tr.state = p.state
-    where p.state = 'MA'
+     and tr.state    = upper(trim(coalesce(p.state, '')))
+    where tr.state = 'MA'
       and tr.county = 'Middlesex'
       and p.created_at >= now() - interval '30 days'
 ),

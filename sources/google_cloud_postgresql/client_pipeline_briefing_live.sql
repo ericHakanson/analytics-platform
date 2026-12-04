@@ -26,14 +26,25 @@
 -- SCOPING CAVEAT, surfaced on the page too: town_runs is keyed by `geography`,
 -- a town name, and carries no county. The only town -> county mapping available
 -- is target_regions.city, whose own DDL comment calls it "QA reference only".
--- Property-level metrics below do not depend on target_regions.city; they use
--- properties.county instead. That is NOT a stronger guarantee, and an earlier
--- version of this comment claimed it was ("authoritative and indexed"), which
--- was wrong in the reassuring direction. rsre migration 014 calls county "a
--- nullable enrichment attribute" populated by scripts/backfill_county.py, so a
--- property the backfill has not reached has county NULL, fails the predicate
--- below, and drops out of the count silently. Indexed, yes
--- (idx_properties_state_county). Guaranteed-populated, no. See FOR-1775.
+-- Property-level metrics below do not depend on target_regions.city either.
+-- They USED to scope on properties.county, and that was the defect FOR-1775
+-- tracked: migration 014 calls county "a nullable enrichment attribute",
+-- filled in by scripts/backfill_county.py, so a property the backfill had not
+-- reached failed the predicate and left the count without appearing anywhere.
+--
+-- That is no longer possible. The high_band CTE below resolves the county AT
+-- QUERY TIME from target_regions, so this figure does not depend on a job
+-- having run. The reason that matters is not hypothetical: measured on
+-- 2026-12-03, the old predicate was returning AT MOST 2 OF 48 real high-band
+-- candidates, because every candidate scored that week was a property created
+-- in the trailing 30 days -- a cohort that was 100% unenriched. A metric
+-- reading zero while 46 candidates exist is not a degraded metric, it is a
+-- false one, and no amount of caveat text on the page fixes that.
+--
+-- properties.county is still indexed (idx_properties_state_county) and still
+-- fine for anything wanting a cached county. It is simply out of the path of
+-- this page's numbers now. How stale it is gets measured and printed
+-- separately by county_scope_coverage_live.sql. See FOR-1775, FOR-1786.
 with scope_towns as (
     select distinct city as geography
     from target_regions
@@ -63,14 +74,30 @@ run_rollup as (
     from runs
 ),
 high_band as (
+    -- County resolved here, not read from properties.county. Join key is
+    -- migration 015's rule R3: (zip_code, state).
+    --
+    -- The STATE side is normalised deliberately. properties.state is not
+    -- normalised on write; target_regions.state is uppercased by the loader.
+    -- A raw comparison between them silently drops any property stored as
+    -- 'ma' -- demonstrated on a fixture in FOR-1785, where the "obvious"
+    -- one-line version of this join lost a legitimate property.
+    --
+    -- The ZIP side is still compared raw, so a ZIP+4 value matches nothing
+    -- and stays out of the count. That gap is shared with the other two
+    -- warehouse queries using this key and should be closed in one change,
+    -- once its size has been measured on real data.
     select count(distinct r.property_id) as high_band_candidate_count
     from property_renovation_scores r
     join properties p on p.property_id = r.property_id
+    join target_regions tr
+      on tr.zip_code = p.zip_code
+     and tr.state    = upper(trim(coalesce(p.state, '')))
     where r.model_version = 'v2'
       and r.renovation_band = 'High'
       and r.computed_at >= now() - interval '7 days'
-      and p.state = 'MA'
-      and p.county in ('Essex', 'Middlesex')
+      and tr.state = 'MA'
+      and tr.county in ('Essex', 'Middlesex')
 )
 select
     'client_pipeline_briefing' as contract_name,

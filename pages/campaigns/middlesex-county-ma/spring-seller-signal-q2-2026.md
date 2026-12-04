@@ -33,7 +33,7 @@ Contract `campaign_snapshot` `v1`, read live from the warehouse.
 
 <BigValue data={campaign} value="properties_in_scope" title="Properties in Scope" fmt="num0" />
 
-<BigValue data={coverage} value="county_missing" title="In Middlesex by ZIP, No County Recorded" fmt="num0" />
+<BigValue data={coverage} value="county_missing" title="County Column Not Yet Backfilled" fmt="num0" />
 
 These two shares are **overlapping coverage rates**, not a split: a property can be linked to both platforms, so they need not sum to 1. Each is measured against the properties in scope that carry any source link at all ({campaign[0].any_source_linked} of {campaign[0].properties_in_scope}).
 
@@ -44,7 +44,8 @@ These two shares are **overlapping coverage rates**, not a split: a property can
 ## What these figures do not say
 
 - Sale events are summed from town-run counters, scoped to Middlesex through `target_regions.city` — the only town-to-county mapping available, and one its own schema comment calls "QA reference only".
-- The property-level figures use `properties.county`, which is filled in by a backfill job rather than guaranteed. A property the backfill has not reached is excluded, which pulls the property count and every coverage share above down together — so the shares stay plausible while resting on fewer properties than Middlesex actually holds. **That exclusion is no longer invisible:** of the {coverage[0].in_scope_by_zip} properties whose ZIP and state place them in Middlesex, **{coverage[0].county_missing}** carry no county and are therefore absent from every figure above. Read those as a floor, not a total. If that number is not zero, the remedy is to re-run the county backfill in `recently-sold-real-estate`, not to change anything here.
+- The property-level figures **no longer use `properties.county`.** They resolve the county when the query runs, joining `target_regions` on the documented `(zip_code, state)` key, so a property the backfill has not reached is still counted and the coverage shares no longer rest on a quietly shrunken denominator. One exclusion remains, deliberately: a property whose ZIP is absent from `target_regions` cannot be placed in a county by anything in the warehouse.
+- **County Column Not Yet Backfilled** is a data-quality reading, not a gap in the figures above — those {coverage[0].county_missing} of {coverage[0].in_scope_by_zip} properties **are** included. It is here because a non-zero value means the county backfill in `recently-sold-real-estate` is behind, which still affects anything else reading that column.
 - Enrichment completion is `enrichment_succeeded / enrichment_attempted`: completion of work that started, not coverage of the market.
 - Coverage share says a property was matched to a platform's listing, not that the platform's data is complete or current for it.
 
