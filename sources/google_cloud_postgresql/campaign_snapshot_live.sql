@@ -40,10 +40,24 @@ run_rollup as (
     from runs
 ),
 scoped_properties as (
+    -- County resolved here rather than read from properties.county, which is
+    -- a backfill output and was excluding properties silently (FOR-1775).
+    -- Join key is migration 015's R3 pair; the state side is normalised
+    -- because properties.state is not normalised on write, and a raw
+    -- comparison drops anything stored as 'ma' (FOR-1785).
+    --
+    -- EVERY property-level figure on the campaign page rests on this CTE --
+    -- the property count and all three coverage shares. That is what made the
+    -- old version so quiet: a null county pulled numerator and denominator
+    -- down together, so the shares stayed plausible while resting on fewer
+    -- properties than Middlesex holds.
     select p.property_id
     from properties p
-    where p.state = 'MA'
-      and p.county = 'Middlesex'
+    join target_regions tr
+      on tr.zip_code = p.zip_code
+     and tr.state    = upper(trim(coalesce(p.state, '')))
+    where tr.state = 'MA'
+      and tr.county = 'Middlesex'
       and p.created_at >= now() - interval '30 days'
 ),
 source_rollup as (

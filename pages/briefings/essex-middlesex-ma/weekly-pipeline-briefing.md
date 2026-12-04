@@ -31,7 +31,7 @@ Contract `client_pipeline_briefing` `v1`, read live from the warehouse. Audience
 
 <BigValue data={briefing} value="high_band_candidate_count" title="High-Band Candidates" fmt="num0" />
 
-<BigValue data={coverage} value="county_missing" title="In Scope by ZIP, No County Recorded" fmt="num0" />
+<BigValue data={coverage} value="county_missing" title="County Column Not Yet Backfilled" fmt="num0" />
 
 ## This cycle
 
@@ -47,7 +47,8 @@ Contract `client_pipeline_briefing` `v1`, read live from the warehouse. Audience
 
 - Enrichment completion is `enrichment_succeeded / enrichment_attempted` — completion of work that started, not coverage of total market inventory.
 - Run-level figures are scoped to these counties through `target_regions.city`, the only town-to-county mapping the warehouse has; its own schema comment calls that column "QA reference only".
-- The property-level figure (high-band candidates) is scoped by `properties.county` instead, which is a different weakness rather than a stronger one: that column is filled in by a backfill job, so a property the backfill has not reached is left out of the count. **That is now measured rather than merely warned about:** of the {coverage[0].in_scope_by_zip} high-band candidates whose ZIP and state place them in Essex or Middlesex, **{coverage[0].county_missing}** carry no county and are missing from the figure above. Read it as a floor, not a total. A non-zero number there is fixed by re-running the county backfill in `recently-sold-real-estate`, not by changing this page.
+- The property-level figure (high-band candidates) **no longer uses `properties.county` at all.** It resolves the county when the query runs, joining `target_regions` on the documented `(zip_code, state)` key, so a candidate the county backfill has not reached is still counted. This used to be able to read zero while real candidates existed, and on 2026-12-03 it was doing exactly that — at most 2 of 48. Read it as a total now, with one deliberate exclusion: a property whose ZIP is absent from `target_regions` cannot be placed in a county by anything in the warehouse, so it is left out rather than guessed at.
+- **County Column Not Yet Backfilled** is a data-quality reading, not a gap in the figure above — those {coverage[0].county_missing} of {coverage[0].in_scope_by_zip} properties **are** included in the candidate count. It is here because a non-zero value means the county backfill in `recently-sold-real-estate` is behind, which still affects anything else reading that column.
 - A blank window or a zero town-run count means no runs were recorded, not that the pipeline was quiet. The note above says which.
 
 [Book a review call](mailto:eric@fortisland.me)
