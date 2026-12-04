@@ -1093,29 +1093,86 @@ release or a platform change stops `evidence build` from working, and nobody is 
 only one of them can be checked without warehouse credentials. A query can be proved correct against
 a local Postgres loaded with rsre's own migrations — columns, joins, semantics all exercised against
 real DDL — while the page that renders it has never been compiled, because `evidence build` runs
-`evidence sources` against the live warehouse first and nothing short of that exercises the
-component set, the query references or the template syntax. §8.6 is the list of ways that second
+`evidence sources` first and the nightly run is the first place that happens.
+
+Be careful about what "compiled" buys, though: measured under FOR-1784 (table below), compiling a
+page does **not** exercise its query references or its component props. Those resolve at render
+time. So the page half is not "unverified until the build" — for those classes it is unverified
+full stop, by anything automated. §8.6 is the list of ways that second
 half fails silently, and a frozen toolchain is why nobody upstream will make those failures louder.
 Treat "the SQL is verified" and "the page builds" as two separate claims; do not let the first stand
-in for the second.
+in for the second. And since FOR-1784 there is a third, narrower claim worth keeping distinct from
+both: **"the SQL executes against the real schema."** A local Postgres loaded from rsre's migrations
+can establish that one without warehouse credentials. It is the only one of the three a fixture
+turned out to be able to prove.
 
 **What a pull request proves, and what it still doesn't.** `scripts/validate-page-sources.mjs`
 (`npm run validate:pages`, wired into `ci.yml` by
 [#20](https://github.com/ericHakanson/analytics-platform/pull/20), FOR-1776) moved three
 assertions onto the PR path, all of them credential-free:
 
-| Checked on a PR | Still unchecked until `evidence build` runs |
+| Checked on a PR | Not checked on a PR |
 |---|---|
 | Every fenced `sql` block in a page names a source that exists | Columns — a query selecting a column that isn't there |
 | Every component a page uses is exported by the installed `core-components` (121 names, read statically out of `node_modules`) | Props — a component that exists but is passed something it doesn't take, e.g. `lng` where v40 wants `long` (§8.6) |
 | Every table a `postgres`-type source reads appears on `contracts/warehouse/granted-tables.txt` | Formats, template syntax, and whether the SQL is valid SQL at all |
 
-**So option 3 — the nightly run being the first thing that compiles a page — is now the
-deliberate standing position for the compile half, not an undeclared gap.** The PR workflow
-runs `validate:vendor`, `npm ci`, `validate:refresh`, `validate:pages` and
+**That right-hand column used to be headed "still unchecked until `evidence build` runs",
+which was wrong, and wrong in the dangerous direction.** It implied the nightly build is a
+later net that catches those three. It is not. Measured 2026-12-04 under FOR-1784, by breaking
+each one deliberately on a page and running a real `evidence build` against a fixture Postgres
+loaded from rsre's own migrations:
+
+| deliberate defect | `validate:pages` | real `evidence build` |
+|---|---|---|
+| `BigValue value=` names a column no source returns | passes | **passes** |
+| `<Column id=>` names a column that does not exist | passes | **passes** |
+| `AreaMap areaCol=` names a column that does not exist | passes | **passes** |
+| an `AreaMap` prop renamed (`startingLong` → `startingLng`) — the `lng`/`long` class | passes | **passes** |
+| `BigValue fmt=` names a format that is not registered | passes | **passes** |
+| a source query naming a column that does not exist | passes | **fails, exit 1** |
+
+Evidence resolves component props and column references **at render time**, against whatever
+the data happens to contain. A missing column yields a blank cell, not an error. So five of
+those six classes are not caught by anything in this pipeline — not the PR check, not the
+nightly build, not the deploy. They are caught by a person looking at the page.
+
+Only the last row is a build-time failure, and it fails at `evidence sources`, not at the page
+compile. The deploy failure mode §8.4 worries about is therefore real but narrower than it
+looks: it is **a query that will not execute**, which is the one thing a nightly run genuinely
+does catch first.
+
+**So option 3 — the nightly run being the first thing that compiles a page — is the
+deliberate standing position for the compile half, not an undeclared gap, and as of
+2026-12-04 it is a measured position rather than a judgement.** Option 2, a fixture Postgres
+in CI, was built far enough to measure and then rejected (FOR-1784, closed Won't Do). Two
+findings decided it. First, the table above: a fixture build catches none of the five
+page-shape classes it was supposed to catch. Second, the cost — the six relations the sources
+read need **nine** rsre migration files applied in a strict order, including
+`017_create_signal_detection_schema.sql` for a `discovery_runs` table nothing here reads, and
+`019_add_inline_enrichment_stage_to_town_runs.sql` for the `enrichment_attempted` /
+`enrichment_succeeded` columns both page queries sum. Vendoring nine files across a repo
+boundary, where a fixture quietly behind production converts a green check into false
+assurance, buys one narrow assertion. Reopen it if rsre ever grows a consolidated schema file,
+which would collapse nine files to one; not before.
+
+The PR workflow runs `validate:vendor`, `npm ci`, `validate:refresh`, `validate:pages` and
 `test:strict-options`. It does not run `evidence build`, and it cannot: that would need the
-warehouse. A page can satisfy all three assertions above and still fail to compile, and the
-first thing that finds out is an unattended 23:23 EST run.
+warehouse.
+
+What the nightly run is therefore the first to find is narrower than this section used to
+claim. It is not "a page that fails to compile" in general — per the table above, the
+page-shape defects do not fail a compile at all, so there is nothing for the nightly run to
+find first. What it finds first is a **source query that will not execute**: a renamed or
+missing column, or SQL that is not valid against the real schema. That is a genuine
+unattended-23:23-EST-discovers-it exposure, and it is the whole of it.
+
+Two incidental facts from that measurement, worth not rediscovering. A source returning **zero
+rows** writes a 0-byte file that DuckDB rejects outright (`too small to be a Parquet file`), so
+"correct DDL, no data" is not a usable fixture shape. And the seed needed to build this site
+green is **two rows** — one `target_regions`, one `properties` — because only two of the seven
+sources group at top level; the rest are ungrouped aggregates that return a row against empty
+tables.
 
 **The grant assertion is one-directional, and this is the part worth reading twice.** It
 compares two text files in this repo — the tables the source queries name, against the lines
@@ -1179,12 +1236,20 @@ Verified today against the installed `@evidence-dev/core-components@5.4.2`:
 
 | | This repo (v40) | Current docs (Core) |
 |---|---|---|
-| Map syntax | Svelte components — `<AreaMap/>`, `<PointMap/>` (`pages/signals-overview.md:59`) | Markdoc — `{% point_layer %}` nested in `{% map %}` |
+| Map syntax | Svelte components — `<AreaMap/>`, `<PointMap/>`. This repo uses `AreaMap` only, twice (`pages/signals-overview.md:59` and `:89`); no page uses `PointMap`. | Markdoc — `{% point_layer %}` nested in `{% map %}` |
 | Engine | Leaflet for `PointMap` / `AreaMap` / `BubbleMap`; ECharts with bundled GeoJSON for `USMap` | Mapbox GL / MapLibre |
-| Longitude prop | **`long`** — `PointMap.svelte` exports `lat` and `long` | `lng` |
+| Longitude prop | **`long`** — `PointMap.svelte` exports `lat` and `long`; the `AreaMap` this repo actually uses takes **`startingLat`** / **`startingLong`**. `lng` appears nowhere in either component. | `lng` |
 
 Anyone, human or agent, who reads the current documentation and writes code for this repo will
 produce something that silently renders nothing. This is the most likely way to break this page.
+
+**"Silently" is measured, not inferred, and the live form of this trap is `startingLong`.** Under
+FOR-1784 the `startingLong` prop on the `AreaMap` at line 59 was renamed to `startingLng` and the
+page was put through `validate:pages` and a real `evidence build` against a fixture Postgres. Both
+passed. Nothing in this pipeline fails on it — see §8.4's table for the other four classes that
+behave the same way. The map just stops being positioned where it should be, and the first thing
+that notices is a person looking at the page. So the `PointMap` row above is a prospective trap
+(that component is unused here), while the `AreaMap` row is a live one.
 
 Two constraints in the same family, both verified on `main` and both easy to get wrong from
 general SvelteKit knowledge:
