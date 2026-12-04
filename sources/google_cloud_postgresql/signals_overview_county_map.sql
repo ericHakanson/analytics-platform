@@ -44,32 +44,88 @@
 -- undercount. Hence `upper(trim(...))` on the property side, matching R3
 -- rather than approximating it.
 --
--- ── WHAT IS DELIBERATELY NOT FIXED HERE ───────────────────────────────────
+-- ── MEASURED, AND DELIBERATELY STILL NOT FIXED ────────────────────────────
 --
--- The ZIP side is still compared raw, so a `properties.zip_code` holding
--- ZIP+4 ('01801-1234') matches nothing and is absent from the map. R3's
+-- The ZIP side is compared raw, so a `properties.zip_code` holding ZIP+4
+-- ('01801-1234') matches nothing and is absent from the map. R3's
 -- normalisation would be `left(trim(p.zip_code), 5)` and would ADD those
--- properties to the published counts. That is an inclusion change of
--- unmeasured size on a public page, and this session has no warehouse access
--- to size it, so it is not being made blind. To measure it:
+-- properties to the published counts.
+--
+-- That inclusion change was sized on 2026-12-04 against production over the
+-- Cloud SQL Auth Proxy, and it is ZERO:
 --
 --   select count(*) filter (where zip_code <> left(trim(zip_code), 5)) as zip_plus_four,
 --          count(*) as total
 --   from public.properties
 --   where created_at >= now() - interval '30 days';
 --
--- If that comes back non-zero, normalising the ZIP side is the next change
--- and it needs its own before/after on real data.
+--    zip_plus_four | total
+--   ---------------+-------
+--                0 |  1522
 --
--- ── NUMBERS ON THIS PAGE WILL MOVE, AND THAT IS THE POINT ─────────────────
+-- So the normalisation would add nothing today, the trigger this section used
+-- to state ("if that comes back non-zero") is NOT met, and the change is not
+-- made. An earlier version of these lines also said the session had no
+-- warehouse access to size it; that is no longer true, which is why the number
+-- is here instead of the excuse.
 --
--- Two row shapes change today: a property whose state disagrees with its
--- ZIP's state leaves the map (it was in a wrong county), and a property with
--- a non-uppercase state merges into its real county instead of forming a
--- second row. Both are corrections of attribution, not redefinitions of the
--- metric. The magnitude on production data is UNMEASURED — the query above,
--- plus a before/after of this file, should be run on the mac mini before
--- anyone quotes a figure from this page as having changed by some amount.
+-- What that zero does and does not establish:
+--
+--   * It is a point-in-time read of the same 30-day window this query uses.
+--     It says "no-op today", NOT "safe forever" — a later scrape could write
+--     ZIP+4 at any time, which would turn the normalisation from a no-op into
+--     a correction. Re-run the query above rather than trusting this line.
+--   * `trim` sits inside the predicate, so zero also rules out stray leading
+--     or trailing whitespace in the window, not only ZIP+4.
+--   * It does NOT catch a zip_code SHORTER than five characters:
+--     `left(trim('0180'), 5)` returns '0180' unchanged, so such a row compares
+--     equal and goes uncounted. That needs a length check, and nobody has run
+--     one.
+--
+-- The count does not depend on which machine psql runs from — this one was
+-- taken from the Air over the proxy. Query *timings* over the proxy are a
+-- different matter and do not transfer between machines.
+--
+-- ── NO NUMBER ON THIS PAGE MOVED, AND THAT IS WORTH RECORDING ─────────────
+--
+-- An earlier version of this section said "two row shapes change today" and
+-- called the magnitude UNMEASURED. It has now been measured, on 2026-12-04,
+-- against production over the Cloud SQL Auth Proxy, by running this query and
+-- its pre-fix predecessor (a09b606^) side by side in one session:
+--
+--   bucket         before  after  delta
+--   MA-Middlesex      905    905      0
+--   MA-Essex          520    520      0
+--   MA-Suffolk         41     41      0
+--
+--   properties placed: 1466 before, 1466 after
+--   buckets:              3 before,    3 after
+--   rows contributed:  1466 before, 1466 after
+--
+-- Nothing moved. No bucket appeared, none vanished, no property changed
+-- county. `rows contributed == properties placed` on BOTH sides, so the
+-- fan-out the fixture demonstrated is not happening in production either. The
+-- live 30-day window contains no ZIP shared across two states, no
+-- non-uppercase `properties.state`, and no property whose state disagrees
+-- with its ZIP's state — so none of the three defects has anything to bite.
+--
+-- DO NOT read that as "the old query was fine." The fixture result above is
+-- unchanged: on data holding a cross-state ZIP, the old join fans out and
+-- double-counts into a county the property cannot be in. This is a latent
+-- correctness fix that currently has nothing to correct, and its value is
+-- that the page stays right the first time such a property arrives. Note the
+-- condition already half-exists: per this file's note above, the CSV behind
+-- target_regions covers two states (289 MA, 111 NH), so the shared-ZIP shape
+-- is present on the LOOKUP side today — what is absent is a property sitting
+-- at one of those ZIPs. Reverting this on the strength of a zero delta would
+-- reintroduce a proven bug.
+--
+-- One number this run surfaced that is NOT explained here: 1466 of the 1522
+-- properties in the window are placed in a county, so 56 are placed by
+-- neither version, their (zip_code, state) pair being absent from
+-- target_regions. Both versions agree on those 56, so it is not a regression
+-- of this change — but nobody has checked whether they are legitimately
+-- out-of-scope or a coverage gap.
 --
 -- An inner join is now written as an inner join. It was a `left join` whose
 -- `where tr.county is not null` made it inner in a second place, which is how
