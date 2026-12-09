@@ -607,6 +607,22 @@ GitHub disables scheduled workflows in a repository with no commit activity for
 two workflows (`ci`, `data-delete-guardrail`) are still `active` — they are
 event-triggered, so the inactivity rule does not reach them.
 
+**`active` is not the same as working, and `data-delete-guardrail` proved it six days
+running.** From **2026-12-03 to 2026-12-09** all 28 of its runs ended in `startup_failure`.
+GitHub enforced a new default Actions policy on **2026-12-02** that blocks
+`pull_request_target` in **public** repositories; this repository is public, and the workflow
+file had been untouched since 2026-06-26, so the cause was entirely outside it. A policy
+block kills the run before any job is created, which means it published **no check-run at
+all** — no red X, no annotation, no log — and a PR rollup that read green while being one row
+short. Fixed 2026-12-09 by a repository Actions event policy (id `28198`) allowing the six
+triggers these three workflows actually use (FOR-1822).
+
+This is the third instance of the failure mode the bullets below name, and the sharpest: the
+`daily-refresh` outage was a workflow that never started, and this was a workflow that
+started and then had no jobs to report. Both are absences, and neither of the two alert paths
+can see an absence. `active` in the GitHub API answers "is this workflow enabled" — not "can
+it run", and not "did it do anything.
+
 Consequences:
 
 - The dashboard has been serving an 2026-08-26 snapshot for ~82 days. Nothing is
