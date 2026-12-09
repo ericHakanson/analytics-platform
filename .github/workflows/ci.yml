@@ -10,6 +10,26 @@ on:
   pull_request:
     branches:
       - main
+  # FOR-1821. Without this, `main` is never built automatically: every green
+  # check this repo has shown was a PR branch measured against its own base,
+  # never the tree that landed. A PR's run proves the merge PARENTS were fine,
+  # not the RESULT, and those differ whenever two PRs touch one file and neither
+  # is required to rebase.
+  #
+  # Deliberately `[main]` and not `["**"]`: a push to an OPEN PR's branch already
+  # runs CI via `pull_request.synchronize`, so `["**"]` would double every PR's
+  # runs to cover only a push to an already-closed PR's branch.
+  #
+  # Safe against this repo's pinned required check. checkPolicy.ts pins ci.yml as
+  # (jobName validate-refresh, appSlug github-actions, eventType pull_request);
+  # repoRead.ts fetches runs per-event via the server-side `?event=` filter for
+  # events named in requiredChecks only, then gates on `r.event ===
+  # req.eventType` exactly. No required check names `push`, so a push run is
+  # never fetched and cannot satisfy or disturb that requirement. The workflow
+  # path and job key are unchanged, which is what the tuple matches on.
+  push:
+    branches:
+      - main
   # Allow manual re-runs / branch validation off the Actions tab.
   workflow_dispatch: {}
 
