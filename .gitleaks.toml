@@ -1,0 +1,49 @@
+# FOR-1838 — gitleaks configuration for analytics-platform.
+#
+# Rolled out across the fleet after recently-sold-real-estate (rsre#55). The CI
+# job scans the PR RANGE with --redact, using a release binary pinned by version
+# AND sha256 checksum rather than gitleaks/gitleaks-action -- a third-party
+# action is arbitrary code holding a token inside the job that gates secrets,
+# and @v2 is a moving tag.
+#
+# TWO CUSTOM RULES, both added because the default ruleset was MEASURED to miss
+# them (2026-12-11, gitleaks 8.30.1) while this fleet actively uses both:
+#
+#   anthropic-api-key              sk-ant- keys: 0 findings with no config at
+#                                  all. fortIslandReviewLoop uses
+#                                  ANTHROPIC_API_KEY.
+#   connection-url-inline-password postgres://user:pass@host: 0 findings.
+#                                  fortIslandOperations and fortIslandApi use
+#                                  DATABASE_URL.
+#
+# Of the 13 credential shapes this fleet actually holds, those were the only two
+# missed; Linear, GitHub, OpenAI, PostGrid, HubSpot, Canva, GCP and bare
+# passwords are all covered by the default rules. No AWS rule is added on
+# purpose: gitleaks' aws regex has a base32 body ([A-Z2-7]{16}) so it misses
+# keys containing 0/1/8/9, but NO repo in this fleet uses AWS, and widening a
+# rule for a provider nobody uses is how a guardrail accumulates false
+# positives.
+#
+# No allowlist: the repo scans clean (0 findings over all tracked files).
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "anthropic-api-key"
+description = "Anthropic API key (sk-ant-). The default ruleset has no rule for this shape."
+regex = '''\bsk-ant-(?:api|sid)[0-9]{2}-[A-Za-z0-9_\-]{32,}'''
+keywords = ["sk-ant-"]
+
+[[rules]]
+id = "connection-url-inline-password"
+description = "Connection string with an inline password. The default ruleset misses these."
+regex = '''(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis{1,2}|amqps?|clickhouse)://[^\s:@/]{1,64}:([^\s:@/"'`{}$<>()\[\]]{12,128})@[^\s/"'`]+'''
+secretGroup = 1
+keywords = ["postgres://", "postgresql://", "mysql://", "mariadb://", "mongodb://", "redis://", "rediss://", "amqp://", "amqps://", "clickhouse://"]
+
+  [rules.allowlist]
+  regexTarget = "match"
+  regexes = [
+    '''://[^\s:@/]{1,64}:(?i:postgres|postgresql|password|passwd|pass|secret|changeme|change_me|example|test|testing|tests|root|admin|dummy|placeholder|localhost|redacted|xxx+|\*+|your[-_]?password|my[-_]?password|sample)@''',
+  ]
