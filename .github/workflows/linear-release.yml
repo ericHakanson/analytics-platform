@@ -1,0 +1,71 @@
+# Records every push to main as a Linear release, attaching the issues referenced
+# in the commits it contains. This is what makes the board reflect the work
+# without anyone updating it by hand.
+#
+# Needs TWO things that are not in this repo:
+#   1. a release pipeline in Linear (Settings -> Releases), type "continuous"
+#   2. that pipeline's access key, stored here as the repo secret
+#      LINEAR_ACCESS_KEY. A personal API key will NOT work — Linear requires a
+#      pipeline access key specifically.
+#
+# The HAVE_KEY guard means this workflow is GREEN and does nothing until the
+# secret exists, so it is safe to land before the Linear side is configured.
+# Without a guard a missing secret fails the action on every push to main. In a
+# repo with required status checks that is not cosmetic — it blocks merges.
+#
+# WHY THE GUARD IS SHAPED THIS WAY — do not "simplify" it back (FOR-1828):
+# the obvious version, `if: ${{ secrets.LINEAR_ACCESS_KEY != '' }}` on each
+# step, is INVALID. GitHub does not expose the `secrets` context to an `if`
+# condition. The result is a startup_failure, which publishes NO check-run —
+# so the PR rollup stays green and the breakage is invisible.
+#
+# Measured on fortIslandHarness before the fix: run 48396810886 failed, named
+# by filename rather than by `name:` (the startup_failure signature), while
+# build-test passed and the PR read mergeStateStatus=CLEAN.
+#
+# `secrets` IS available in jobs.<job_id>.env, and `env` IS available in a step
+# `if`, so the value is mapped once at job level and the steps test that.
+name: Linear Release
+
+on:
+  push:
+    branches: [main]
+
+# Least privilege: the action reads commit history, nothing else.
+permissions:
+  contents: read
+
+concurrency:
+  # One release per main at a time; a newer push supersedes an in-flight one.
+  group: linear-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linear-release:
+    runs-on: ubuntu-latest
+    env:
+      # `secrets` is permitted here. Only this boolean crosses into the job's
+      # environment — the key itself never reaches a run: block.
+      HAVE_KEY: ${{ secrets.LINEAR_ACCESS_KEY != '' }}
+    steps:
+      - name: Report whether the pipeline key is configured
+        run: |
+          set -euo pipefail
+          if [ "${HAVE_KEY}" = "true" ]; then
+            echo "LINEAR_ACCESS_KEY present — a release will be recorded."
+          else
+            echo "LINEAR_ACCESS_KEY absent — skipping, not failing."
+            echo "Add it under Settings -> Secrets and variables -> Actions."
+          fi
+
+      - uses: actions/checkout@v4
+        if: env.HAVE_KEY == 'true'
+        with:
+          # Required: the action scans commits between this push and the last
+          # release, so a shallow clone would under-report the issue set.
+          fetch-depth: 0
+
+      - uses: linear/linear-release-action@v0
+        if: env.HAVE_KEY == 'true'
+        with:
+          access_key: ${{ secrets.LINEAR_ACCESS_KEY }}
