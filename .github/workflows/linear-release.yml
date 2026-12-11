@@ -65,7 +65,7 @@ jobs:
           # release, so a shallow clone would under-report the issue set.
           fetch-depth: 0
 
-      - uses: linear/linear-release-action@v0
+      - uses: linear/linear-release-action@48a14a588ae0eb6ac3703d3fce6ef25abb1ca48d # v0.18.5
         if: env.HAVE_KEY == 'true'
         with:
           access_key: ${{ secrets.LINEAR_ACCESS_KEY }}
