@@ -68,4 +68,11 @@ jobs:
       - uses: linear/linear-release-action@48a14a588ae0eb6ac3703d3fce6ef25abb1ca48d # v0.18.5
         if: env.HAVE_KEY == 'true'
         with:
+          # Explicit, though the action pinned above already defaults to this.
+          # It makes the CLI version visible here rather than implicit in the
+          # action, and holds it put if that SHA is ever bumped to a release
+          # whose own default has moved. v0.18.3 has a committed checksum in
+          # the cli-checksums.txt frozen by the pin, so the download is
+          # verified against a hash this repo controls.
+          cli_version: v0.18.3
           access_key: ${{ secrets.LINEAR_ACCESS_KEY }}
