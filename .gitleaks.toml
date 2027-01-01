@@ -47,3 +47,42 @@ keywords = ["postgres://", "postgresql://", "mysql://", "mariadb://", "mongodb:/
   regexes = [
     '''://[^\s:@/]{1,64}:(?i:postgres|postgresql|password|passwd|pass|secret|changeme|change_me|example|test|testing|tests|root|admin|dummy|placeholder|localhost|redacted|xxx+|\*+|your[-_]?password|my[-_]?password|sample)@''',
   ]
+
+# ---------------------------------------------------------------------------
+# FOR-1998. Added 2027-01-01, after checking what this repo's credentials
+# actually look like rather than assuming the fleet's two rules cover them.
+#
+# daily-refresh.yml writes EVIDENCE_CONNECTION_OPTIONS_YAML verbatim to
+# sources/google_cloud_postgresql/connection.options.yaml, and a live copy sits
+# on disk under .evidence/template/. Its values are BASE64-ENCODED, because
+# Evidence decodes each one via decodeBase64Deep. That is a shape neither rule
+# above sees:
+#
+#   connection-url-inline-password  needs scheme://user:pass@host. There is no
+#                                   URL here, just YAML keys.
+#   generic-api-key (default)       leans on entropy. The live password value is
+#                                   a 12-character base64 string -- short enough
+#                                   that an entropy threshold is not a control
+#                                   worth depending on.
+#
+# Both copies are ignored today (.gitignore line 1 ".evidence", line 7
+# "*.options.yaml") and neither has ever been committed, checked against the
+# history of every ref. Nothing is exposed.
+#
+# WHICH IS THE REASON FOR THE RULE, not an argument against it. .gitignore is
+# the only thing between a live Cloud SQL password and a PUBLIC repo, and
+# nothing verifies .gitignore. Edit an ignore rule, or override it on a single
+# add, and the sole protection is gone without a sound: the repo keeps working
+# and only the secrecy dies. This asserts in CI what .gitignore intends, so the
+# protection survives its own removal.
+#
+# Path and regex must BOTH match, so it fires only on these files and only when
+# one carries a credential line. No entropy threshold to fall under and no
+# encoding to see through. A legitimate example or template file is still
+# committable as long as it carries no credential keys.
+[[rules]]
+id = "evidence-connection-options"
+description = "Connection options file carrying credentials. These are gitignored and must never be committed; .gitignore alone is not a verifiable control."
+path = '''(?:^|/)[^/]*\.options\.ya?ml$'''
+regex = '''(?im)^[\t ]*(?:password|user|host|database)[\t ]*:[\t ]*\S+'''
+keywords = ["options"]
